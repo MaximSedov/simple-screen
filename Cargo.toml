@@ -1,0 +1,17 @@
+[package]
+name = "simple-screen"
+version = "0.1.0"
+edition = "2021"
+description = "Лёгкий редактор снимков экрана для Windows"
+
+[dependencies]
+native-windows-gui = { version = "1.0.13", default-features = false, features = ["combobox"] }
+png = "0.17"
+tempfile = "3"
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+winapi = { version = "0.3.9", features = ["commdlg", "dwmapi", "errhandlingapi", "libloaderapi", "winbase", "wingdi", "winuser"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

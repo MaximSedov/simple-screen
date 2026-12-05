@@ -1,0 +1,181 @@
+use crate::bitmap::Result;
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    path::PathBuf,
+};
+use winapi::{shared::windef::HWND, um::winuser::*};
+
+pub const DEFAULTS: [&str; 2] = ["Ctrl+Shift+F8", "Ctrl+Shift+F9"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shortcut {
+    mods: u32,
+    key: u32,
+}
+
+impl Shortcut {
+    fn parse(text: &str) -> Result<Self> {
+        let mut mods = 0;
+        let mut key = None;
+        for token in text.split('+').map(|s| s.trim().to_ascii_uppercase()) {
+            let flag = match token.as_str() {
+                "CTRL" => MOD_CONTROL,
+                "SHIFT" => MOD_SHIFT,
+                "ALT" => MOD_ALT,
+                "WIN" => MOD_WIN,
+                _ => 0,
+            };
+            if flag != 0 && mods & flag == 0 {
+                mods |= flag;
+                continue;
+            }
+            let code = match token.as_str() {
+                "PRINTSCREEN" | "PRTSC" => Some(VK_SNAPSHOT as u32),
+                s if s.len() == 1 && s.as_bytes()[0].is_ascii_alphanumeric() => {
+                    Some(s.as_bytes()[0] as u32)
+                }
+                s => s
+                    .strip_prefix('F')
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .filter(|n| (1..=24).contains(n))
+                    .map(|n| VK_F1 as u32 + n - 1),
+            };
+            if code.is_none() || key.is_some() {
+                return Err("Укажите сочетание клавиш, например Ctrl+Alt+S или F8.".into());
+            }
+            key = code;
+        }
+        let key = key.ok_or("В сочетании нужна клавиша F1–F24, буква, цифра или PrintScreen.")?;
+        if mods == 0 && key < VK_F1 as u32 && key != VK_SNAPSHOT as u32 {
+            return Err("Добавьте к букве или цифре Ctrl, Alt, Shift или Win.".into());
+        }
+        Ok(Self {
+            mods: mods as u32,
+            key,
+        })
+    }
+}
+
+fn settings_path() -> Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Недоступна папка настроек Windows")?)
+            .join("SimpleScreen")
+            .join("hotkeys.txt"),
+    )
+}
+pub fn load() -> Result<[String; 2]> {
+    let data = match fs::read_to_string(settings_path()?) {
+        Ok(s) => s,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(DEFAULTS.map(str::to_owned)),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut lines = data.lines();
+    match (lines.next(), lines.next(), lines.next()) {
+        (Some(a), Some(b), None) => Ok([a.into(), b.into()]),
+        _ => Err("Повреждён файл настроек горячих клавиш.".into()),
+    }
+}
+fn save(names: &[String; 2]) -> Result<()> {
+    let path = settings_path()?;
+    let dir = path.parent().unwrap();
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    writeln!(file, "{}\n{}", names[0].trim(), names[1].trim()).map_err(|e| e.to_string())?;
+    file.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub struct Hotkeys {
+    hwnd: HWND,
+    active: Vec<(Shortcut, i32)>,
+}
+impl Hotkeys {
+    pub fn new(hwnd: HWND) -> Self {
+        Self {
+            hwnd,
+            active: Vec::new(),
+        }
+    }
+    pub fn mode(&self, id: i32) -> Option<usize> {
+        self.active.iter().position(|(_, n)| *n == id)
+    }
+    pub fn apply(&mut self, names: &[String; 2], persist: bool) -> Result<()> {
+        let desired = [Shortcut::parse(&names[0])?, Shortcut::parse(&names[1])?];
+        if desired[0] == desired[1] {
+            return Err("Для двух режимов нужны разные сочетания.".into());
+        }
+        let mut next = Vec::new();
+        let mut added = Vec::new();
+        let result = (|| {
+            for (index, key) in desired.iter().enumerate() {
+                if let Some(entry) = self.active.iter().find(|(k, _)| k == key) {
+                    next.push(*entry);
+                    continue;
+                }
+                let id = (1..=4)
+                    .find(|id| !self.active.iter().any(|(_, n)| n == id) && !added.contains(id))
+                    .unwrap();
+                if unsafe { RegisterHotKey(self.hwnd, id, key.mods | MOD_NOREPEAT as u32, key.key) }
+                    == 0
+                {
+                    return Err(format!(
+                        "Windows не зарегистрировала {}. Выберите другое сочетание.",
+                        names[index]
+                    ));
+                }
+                next.push((*key, id));
+                added.push(id);
+            }
+            if persist {
+                save(names)?
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            for id in added {
+                unsafe {
+                    UnregisterHotKey(self.hwnd, id);
+                }
+            }
+            return Err(e);
+        }
+        for (_, id) in &self.active {
+            if !next.iter().any(|(_, n)| n == id) {
+                unsafe {
+                    UnregisterHotKey(self.hwnd, *id);
+                }
+            }
+        }
+        self.active = next;
+        Ok(())
+    }
+}
+impl Drop for Hotkeys {
+    fn drop(&mut self) {
+        for (_, id) in &self.active {
+            unsafe {
+                UnregisterHotKey(self.hwnd, *id);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shortcut_parser_normalizes_names_and_rejects_ambiguous_chords() {
+        assert_eq!(
+            Shortcut::parse(" ctrl + ALT + s "),
+            Shortcut::parse("Alt+Ctrl+S")
+        );
+        assert_eq!(Shortcut::parse("PrtSc"), Shortcut::parse("PrintScreen"));
+        for text in ["F8", "Shift+F24", "Win+7"] {
+            assert!(Shortcut::parse(text).is_ok());
+        }
+        for text in ["", "Ctrl", "A", "F25", "Ctrl+Ctrl+S", "Alt+X+Y", "Ctrl+"] {
+            assert!(Shortcut::parse(text).is_err(), "{text}");
+        }
+    }
+}
