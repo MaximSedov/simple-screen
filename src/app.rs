@@ -186,11 +186,22 @@ impl App {
         (self.refresh)();
     }
     pub fn start_recording(&self, i: usize) {
+        self.hotkeys.borrow_mut().listen_for_print_screen();
         self.recording.set(Some(i));
     }
     pub fn stop_recording(&self) {
         if self.recording.take().is_some() {
+            self.hotkeys.borrow_mut().stop_listening_for_print_screen();
             self.update();
+        }
+    }
+    fn is_print_screen(event: &dioxus::prelude::KeyboardEvent) -> bool {
+        use dioxus::prelude::{Code, Key};
+        event.code() == Code::PrintScreen || event.key() == Key::PrintScreen
+    }
+    pub fn record_key_release(&self, event: dioxus::prelude::KeyboardEvent) {
+        if Self::is_print_screen(&event) {
+            self.record_key(event);
         }
     }
     pub fn record_key(&self, event: dioxus::prelude::KeyboardEvent) {
@@ -201,13 +212,13 @@ impl App {
         }
         event.prevent_default();
         let code = event.code().to_string();
-        let vk = if let Some(key) = code
+        let vk = if Self::is_print_screen(&event) {
+            Some(VK_SNAPSHOT as usize)
+        } else if let Some(key) = code
             .strip_prefix("Key")
             .or_else(|| code.strip_prefix("Digit"))
         {
             key.bytes().next().map(usize::from)
-        } else if code == "PrintScreen" {
-            Some(VK_SNAPSHOT as usize)
         } else {
             code.strip_prefix('F')
                 .and_then(|n| n.parse::<usize>().ok())
@@ -244,6 +255,7 @@ impl App {
     }
     pub fn accept_key(&self, shortcut: Shortcut) {
         if let Some(i) = self.recording.get() {
+            self.stop_recording();
             match shortcut.valid_for_capture() {
                 Ok(value) => {
                     let mut keys = self.shortcuts.borrow().clone();
@@ -255,11 +267,9 @@ impl App {
                         }
                         Err(e) => e,
                     };
-                    self.stop_recording();
                 }
                 Err(e) => {
                     *self.notice.borrow_mut() = e;
-                    self.stop_recording();
                 }
             }
             self.update();
@@ -633,6 +643,45 @@ impl Drop for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recorder_handles_print_screen_on_release_without_a_physical_key_code() {
+        use dioxus::html::{Code, Key, KeyboardData, Location, Modifiers, SerializedKeyboardData};
+        use dioxus::prelude::KeyboardEvent;
+
+        nwg::init().unwrap();
+        let mut parent = nwg::Window::default();
+        nwg::Window::builder()
+            .flags(nwg::WindowFlags::POPUP)
+            .build(&mut parent)
+            .unwrap();
+        let app = App::attach(hwnd(&parent.handle), Arc::new(|| {})).unwrap();
+        let release = |key, code| {
+            KeyboardEvent::new(
+                Rc::new(KeyboardData::new(SerializedKeyboardData::new(
+                    key,
+                    code,
+                    Location::Standard,
+                    false,
+                    Modifiers::CONTROL,
+                    false,
+                ))),
+                true,
+            )
+        };
+
+        // A duplicate reaches validation without depending on which keys Windows has reserved.
+        app.shortcuts.borrow_mut()[1] = "Ctrl+PrintScreen".into();
+        app.start_recording(0);
+        app.record_key_release(release(Key::F8, Code::F8));
+        assert_eq!(app.recording.get(), Some(0));
+        app.record_key_release(release(Key::PrintScreen, Code::Unidentified));
+        assert_eq!(app.recording.get(), None);
+        assert_eq!(
+            &*app.notice.borrow(),
+            "Для двух режимов нужны разные сочетания."
+        );
+    }
+
     #[test]
     fn shortcut_changes_are_saved_and_cancel_preserves_the_binding() {
         nwg::init().unwrap();

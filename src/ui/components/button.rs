@@ -47,6 +47,7 @@ pub fn Button(
     attributes: Vec<Attribute>,
     onclick: Option<EventHandler<MouseEvent>>,
     onkeydown: Option<EventHandler<KeyboardEvent>>,
+    onkeyup: Option<EventHandler<KeyboardEvent>>,
     onblur: Option<EventHandler<FocusEvent>>,
     children: Element,
 ) -> Element {
@@ -61,6 +62,11 @@ pub fn Button(
         button {
             onkeydown: move |e| {
                 if let Some(handler) = onkeydown {
+                    handler.call(e)
+                }
+            },
+            onkeyup: move |e| {
+                if let Some(handler) = onkeyup {
                     handler.call(e)
                 }
             },

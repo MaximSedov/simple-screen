@@ -42,6 +42,8 @@ Open the main window from the tray and look under **Export**. Changes take effec
 
 Click the tray icon. Under **Keyboard shortcuts**, click the shortcut you want to change, and press the new keys together. The shortcut is saved immediately. Press **Esc** to cancel recording. If Windows has reserved the combination or another app uses it, choose a different one.
 
+To use **Print Screen** on its own, click the shortcut, then press and release **PrtSc**. A mouse or keyboard macro that sends Print Screen will appear as **PrintScreen**. If the Windows Snipping Tool opens instead, go to **Settings → Accessibility → Keyboard** and turn off **Use the Print Screen key to open screen capture**, then try again.
+
 ## Check for updates
 
 Click the tray icon to see your version at the bottom of the main window. Choose **Check for updates** to check the latest stable GitHub release. When a newer version is available, choose **Download** to get its EXE in your browser. Quit Simple Screen from the tray before replacing your existing EXE. The app only checks when you ask.

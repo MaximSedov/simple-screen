@@ -74,6 +74,11 @@ pub(super) fn render(app: &Rc<App>) -> Element {
                                     }
                                 },
                             ),
+                            onkeyup: action(app, move |a, e: KeyboardEvent| {
+                                if a.recording.get() == Some(i) {
+                                    a.record_key_release(e);
+                                }
+                            }),
                             if selected == Some(i) {
                                 {tr("Нажмите клавиши…")}
                             } else {

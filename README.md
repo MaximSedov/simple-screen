@@ -16,7 +16,7 @@
 
 ![Simple Screen editor with a purple arrow and the caption “Longest hike” pointing to Friday on a bar chart.](docs/images/editor.jpg)
 
-The screenshots show **Simple Screen 1.0.0**. The download link serves the latest published release. To run the version shown here, [build from source](#build-from-source).
+The screenshots show **Simple Screen 1.0.0**. The download link serves the latest published release.
 
 ## Take your first screenshot
 

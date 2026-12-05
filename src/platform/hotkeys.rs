@@ -7,6 +7,8 @@ use std::{
 use winapi::{shared::windef::HWND, um::winuser::*};
 
 pub const DEFAULTS: [&str; 2] = ["Ctrl+Shift+F8", "Ctrl+Shift+F9"];
+// Capture modes use IDs 1 through 4 while swapping bindings.
+const RECORD_PRINT_SCREEN: i32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shortcut {
@@ -131,12 +133,14 @@ fn save(names: &[String; 2]) -> AppResult<()> {
 pub struct Hotkeys {
     hwnd: HWND,
     active: Vec<(Shortcut, i32)>,
+    listening_for_print_screen: bool,
 }
 impl Hotkeys {
     pub fn new(hwnd: HWND) -> Self {
         Self {
             hwnd,
             active: Vec::new(),
+            listening_for_print_screen: false,
         }
     }
     pub fn mode(&self, id: i32) -> Option<usize> {
@@ -144,6 +148,26 @@ impl Hotkeys {
     }
     pub fn registered(&self, key: Shortcut) -> bool {
         self.active.iter().any(|(s, _)| *s == key)
+    }
+    pub fn listen_for_print_screen(&mut self) {
+        let key = Shortcut {
+            mods: 0,
+            key: VK_SNAPSHOT as u32,
+        };
+        if !self.listening_for_print_screen && !self.registered(key) {
+            // Windows can consume Print Screen before the focused WebView gets a key event.
+            self.listening_for_print_screen = unsafe {
+                RegisterHotKey(self.hwnd, RECORD_PRINT_SCREEN, MOD_NOREPEAT as u32, key.key) != 0
+            };
+        }
+    }
+    pub fn stop_listening_for_print_screen(&mut self) {
+        if self.listening_for_print_screen {
+            unsafe {
+                UnregisterHotKey(self.hwnd, RECORD_PRINT_SCREEN);
+            }
+            self.listening_for_print_screen = false;
+        }
     }
     pub fn apply(&mut self, names: &[String; 2], persist: bool) -> AppResult<()> {
         let desired = [Shortcut::parse(&names[0])?, Shortcut::parse(&names[1])?];
@@ -199,6 +223,7 @@ impl Hotkeys {
 }
 impl Drop for Hotkeys {
     fn drop(&mut self) {
+        self.stop_listening_for_print_screen();
         for (_, id) in &self.active {
             unsafe {
                 UnregisterHotKey(self.hwnd, *id);
