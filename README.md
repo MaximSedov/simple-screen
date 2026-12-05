@@ -1,5 +1,7 @@
 # Simple Screen
 
+**[Скачать приложение для Windows x64 (.exe)](https://github.com/MaximSedov/simple-screen/releases/download/v0.1.0/simple-screen.exe)** · [Скачать инструкцию на русском (.txt)](https://github.com/MaximSedov/simple-screen/releases/download/v0.1.0/Simple-Screen-guide-ru.txt)
+
 Приложение на Rust для захвата и разметки экрана в Windows 10 и 11 (x64). Интерфейс на русском языке использует Native Windows GUI и системные элементы Windows.
 
 ## Как сделать снимок
