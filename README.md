@@ -1,10 +1,10 @@
 # Simple Screen
 
-**[Download Simple Screen v0.1.1 for Windows x64 (.exe)](https://github.com/MaximSedov/simple-screen/releases/download/v0.1.1/simple-screen.exe)** · [Read the English user guide](https://github.com/MaximSedov/simple-screen/blob/v0.1.1/USER_GUIDE.md)
+**[Download Simple Screen v0.1.2 for Windows x64 (.exe)](https://github.com/MaximSedov/simple-screen/releases/download/v0.1.2/simple-screen.exe)** · [Read the English user guide](https://github.com/MaximSedov/simple-screen/blob/v0.1.2/USER_GUIDE.md)
 
 Simple Screen captures your desktop or a selected area. Add arrows and captions, blur part of the image, then copy your screenshot or save it as a PNG.
 
-Run the EXE and look for the green capture icon next to the Windows clock. If the editor needs WebView2, install the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and open Simple Screen again.
+Run the EXE and look for the Simple Screen icon next to the Windows clock. If the editor needs WebView2, install the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and open Simple Screen again.
 
 ## Take your first screenshot
 

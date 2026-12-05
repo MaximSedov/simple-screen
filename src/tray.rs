@@ -291,17 +291,15 @@ fn run_host() -> Result<()> {
         .build(&mut window)
         .map_err(|e| e.to_string())?;
     let h = hwnd(&window.handle);
-    let png = include_bytes!("tray-icon.png");
     let icon = unsafe {
-        CreateIconFromResourceEx(
-            png.as_ptr() as _,
-            png.len() as _,
-            1,
-            0x30000,
-            0,
-            0,
+        LoadImageW(
+            winapi::um::libloaderapi::GetModuleHandleW(null()),
+            MAKEINTRESOURCEW(crate::APP_ICON_ID),
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
             LR_DEFAULTCOLOR,
-        )
+        ) as HICON
     };
     if icon.is_null() {
         return Err("Не удалось загрузить значок Simple Screen.".into());

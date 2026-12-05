@@ -9,16 +9,23 @@ use crate::{
 };
 use dioxus::{
     desktop::{
-        tao::platform::windows::WindowExtWindows, wry::WebViewExtWindows, Config, LogicalSize,
-        WindowBuilder,
+        tao::{
+            platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
+            window::Icon,
+        },
+        wry::WebViewExtWindows,
+        Config, LogicalSize, WindowBuilder,
     },
     prelude::*,
 };
 use std::{collections::HashSet, rc::Rc};
 
 pub fn launch() {
+    let icon = Icon::from_resource(crate::APP_ICON_ID, None).ok();
     let window = WindowBuilder::new()
         .with_title("Simple Screen")
+        .with_window_icon(icon.clone())
+        .with_taskbar_icon(icon)
         .with_visible(false)
         .with_inner_size(LogicalSize::new(600.0, 540.0))
         .with_min_inner_size(LogicalSize::new(520.0, 420.0));
@@ -27,9 +34,9 @@ pub fn launch() {
         .with_menu(None)
         .with_disable_context_menu(true)
         .with_background_color(if current().theme == Theme::Dark {
-            (25, 34, 32, 255)
+            (26, 22, 34, 255)
         } else {
-            (247, 248, 245, 255)
+            (249, 247, 252, 255)
         });
     if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
         config = config.with_data_directory(
@@ -83,7 +90,7 @@ fn home(app: &Rc<App>) -> Element {
     let selected = app.recording.get();
     let notice = app.notice.borrow().clone();
     rsx! {main{class:"home",
-        header{class:"brand",span{class:"brand-icon",{icon("region")}} h1{{tr("Снимок экрана")}}}
+        header{class:"brand",img{class:"brand-icon",src:include_str!(concat!(env!("OUT_DIR"),"/logo-uri.txt")),alt:"Simple Screen"} h1{{tr("Снимок экрана")}}}
         div{class:"capture-grid",
             for (i,(symbol,title)) in [("screen","Весь экран"),("region","Выбрать область")].into_iter().enumerate(){
                 Button{key:"{symbol}",class:"capture",variant:if i==0{ButtonVariant::Primary}else{ButtonVariant::Outline},
@@ -95,7 +102,7 @@ fn home(app: &Rc<App>) -> Element {
         section{class:"settings",
             div{class:"settings-title",h2{{tr("Горячие клавиши")}}span{class:"muted",{tr("Нажмите сочетание, чтобы изменить")}}}
             for (i,title) in ["Весь экран","Выбранная область"].into_iter().enumerate(){
-                div{class:"key-row",key:"{i}",label{r#for:"key-{i}",{tr(title)}}
+                div{class:"settings-row",key:"{i}",label{r#for:"key-{i}",{tr(title)}}
                     Button{id:"key-{i}",class:"shortcut",variant:ButtonVariant::Outline,
                         "aria-pressed":selected==Some(i),
                         onclick:action(app,move|a,_|a.start_recording(i)),
@@ -103,15 +110,14 @@ fn home(app: &Rc<App>) -> Element {
                     }
                 }
             }
-        }
-        div{class:"preferences",
-            div{label{r#for:"theme",{tr("Тема")}}
+            h2{class:"settings-subtitle",{tr("Интерфейс")}}
+            div{class:"settings-row",label{r#for:"theme",{tr("Тема")}}
                 select{id:"theme",value:current().theme_id(),onchange:action(app,|a,e:FormEvent|a.set_preferences(Preferences{theme:if e.value()=="dark"{Theme::Dark}else{Theme::Light},..current()})),
                     option{value:"light",selected:current().theme==Theme::Light,{tr("Светлая")}}
                     option{value:"dark",selected:current().theme==Theme::Dark,{tr("Тёмная")}}
                 }
             }
-            div{label{r#for:"language",{tr("Язык")}}
+            div{class:"settings-row",label{r#for:"language",{tr("Язык")}}
                 select{id:"language",value:current().lang(),onchange:action(app,|a,e:FormEvent|a.set_preferences(Preferences{language:if e.value()=="en"{Language::English}else{Language::Russian},..current()})),
                     option{value:"ru",selected:current().language==Language::Russian,"Русский"}
                     option{value:"en",selected:current().language==Language::English,"English"}

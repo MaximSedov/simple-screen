@@ -227,7 +227,7 @@ impl Editor {
             canvas,
             r,
             if crate::preferences::current().theme == crate::preferences::Theme::Dark {
-                0x292522
+                0x30272b
             } else {
                 BOARD
             },

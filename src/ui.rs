@@ -10,9 +10,9 @@ use winapi::{
 };
 
 pub const WHITE: u32 = 0xffffff;
-pub const INK: u32 = 0x382d19;
-pub const ACCENT: u32 = 0x675c07;
-pub const BOARD: u32 = 0xe8eae7;
+pub const INK: u32 = 0x382231;
+pub const ACCENT: u32 = 0xd83972;
+pub const BOARD: u32 = 0xeee9ec;
 
 pub fn hwnd(h: &nwg::ControlHandle) -> HWND {
     h.hwnd().unwrap()

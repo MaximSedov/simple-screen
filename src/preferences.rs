@@ -122,6 +122,7 @@ pub fn tr(s: &str) -> &str {
         "Сохранить снимок" => "Save screenshot",
         "Снимок.png" => "Screenshot.png",
         "Изображение PNG (*.png)" => "PNG image (*.png)",
+        "Интерфейс" => "Interface",
         "Тема" => "Theme",
         "Светлая" => "Light",
         "Тёмная" => "Dark",

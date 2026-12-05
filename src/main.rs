@@ -12,6 +12,8 @@ mod hotkeys;
 mod preferences;
 mod tray;
 mod ui;
+// Group icon resource defined in app-icon.rc.
+const APP_ICON_ID: u16 = 1;
 fn main() {
     unsafe {
         winapi::um::winuser::SetProcessDpiAwarenessContext(
