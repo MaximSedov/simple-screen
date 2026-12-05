@@ -1,6 +1,6 @@
 [package]
 name = "simple-screen"
-version = "0.1.2"
+version = "1.0.0"
 edition = "2021"
 description = "Лёгкий редактор снимков экрана для Windows"
 
@@ -9,12 +9,14 @@ dioxus = { version = "0.7", default-features = false, features = ["desktop", "ma
 dioxus-primitives = { git = "https://github.com/DioxusLabs/dioxus-components", rev = "2551f9c4b4dfc305a75e03ac59a647b087899397", default-features = false }
 native-windows-gui = { version = "1.0.13", default-features = false }
 png = "0.17"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
-winapi = { version = "0.3.9", features = ["handleapi", "shellapi", "synchapi", "commdlg", "dwmapi", "errhandlingapi", "libloaderapi", "winbase", "wingdi", "winuser"] }
+winapi = { version = "0.3.9", features = ["dwmapi", "errhandlingapi", "handleapi", "libloaderapi", "shellapi", "synchapi", "sysinfoapi", "winbase", "wingdi", "winuser"] }
+windows = { version = "0.61", features = ["Win32_System_Com", "Win32_UI_Shell_Common"] }
 
 [build-dependencies]
-base64 = "0.22"
 embed-resource = "3"
 
 [profile.release]

@@ -1,83 +1,10 @@
-use std::{
-    cell::Cell,
-    fs,
-    io::{self, Write},
-    path::PathBuf,
-};
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub enum Theme {
-    #[default]
-    Light,
-    Dark,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub enum Language {
-    #[default]
-    Russian,
-    English,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-pub struct Preferences {
-    pub theme: Theme,
-    pub language: Language,
-}
-impl Preferences {
-    fn path() -> io::Result<PathBuf> {
-        let dir = std::env::var_os("LOCALAPPDATA")
-            .ok_or_else(|| io::Error::other("LOCALAPPDATA is unavailable"))?;
-        Ok(PathBuf::from(dir)
-            .join("SimpleScreen")
-            .join("preferences.txt"))
-    }
-    fn load() -> Self {
-        let mut p = Self::default();
-        if let Ok(data) = Self::path().and_then(fs::read_to_string) {
-            for line in data.lines() {
-                match line.trim() {
-                    "theme=dark" => p.theme = Theme::Dark,
-                    "language=en" => p.language = Language::English,
-                    _ => (),
-                }
-            }
-        }
-        p
-    }
-    pub fn theme_id(self) -> &'static str {
-        match self.theme {
-            Theme::Light => "light",
-            Theme::Dark => "dark",
-        }
-    }
-    pub fn lang(self) -> &'static str {
-        match self.language {
-            Language::Russian => "ru",
-            Language::English => "en",
-        }
-    }
-    pub fn save(self) -> io::Result<()> {
-        let path = Self::path()?;
-        let dir = path.parent().unwrap();
-        fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        writeln!(file, "theme={}\nlanguage={}", self.theme_id(), self.lang())?;
-        file.persist(path)?;
-        CURRENT.set(self);
-        Ok(())
-    }
-}
-thread_local! {static CURRENT:Cell<Preferences>=Cell::new(Preferences::load());}
-pub fn current() -> Preferences {
-    CURRENT.get()
-}
-pub fn reload() {
-    CURRENT.set(Preferences::load());
-}
+use super::{Language, CURRENT};
+
 pub fn tr(s: &str) -> &str {
-    if current().language == Language::Russian {
+    if CURRENT.with_borrow(|p| p.language == Language::Russian) {
         return s;
     }
     match s {
-        "Снимок экрана" => "Screen capture",
         "Весь экран" => "Full screen",
         "Выбрать область" => "Select area",
         "Горячие клавиши" => "Keyboard shortcuts",
@@ -89,7 +16,6 @@ pub fn tr(s: &str) -> &str {
         "Нажмите сочетание. Esc отменяет запись." => {
             "Press a shortcut. Esc cancels."
         }
-        "Применить" => "Apply",
         "Выбор" => "Select",
         "Стрелка" => "Arrow",
         "Текст" => "Text",
@@ -120,7 +46,38 @@ pub fn tr(s: &str) -> &str {
         "Скопировать" => "Copy",
         "Сохранить PNG…" => "Save PNG…",
         "Сохранить снимок" => "Save screenshot",
-        "Снимок.png" => "Screenshot.png",
+        "Снимок" => "Screenshot",
+        "Рамка" => "Frame",
+        "Прямоугольник с закруглёнными углами" => {
+            "Rounded rectangle"
+        }
+        "Протяните от угла до угла, чтобы нарисовать рамку" => {
+            "Drag from corner to corner to draw a rounded frame"
+        }
+        "Экспорт" => "Export",
+        "После копирования или сохранения" => {
+            "After copying or saving"
+        }
+        "Оставлять открытым" => "Keep editor open",
+        "Закрывать редактор" => "Close editor",
+        "Папка для снимков" => "Screenshot folder",
+        "Выбрать папку…" => "Choose folder…",
+        "Отбросить правки" => "Discard changes",
+        "Продолжить редактирование" => "Keep editing",
+        "Не удалось показать область захвата." => {
+            "Could not display the capture area."
+        }
+        "Версия" => "Version",
+        "Проверить обновления" => "Check for updates",
+        "Проверка…" => "Checking…",
+        "Установлена последняя версия." => "You're up to date.",
+        "Не удалось проверить обновления." => {
+            "Couldn't check for updates."
+        }
+        "Скачать" => "Download",
+        "Открыть релиз" => "View release",
+        "Загрузки" => "Downloads",
+        "Сбросить папку" => "Reset folder",
         "Изображение PNG (*.png)" => "PNG image (*.png)",
         "Интерфейс" => "Interface",
         "Тема" => "Theme",
@@ -128,9 +85,7 @@ pub fn tr(s: &str) -> &str {
         "Тёмная" => "Dark",
         "Язык" => "Language",
         "Simple Screen · Редактор" => "Simple Screen · Editor",
-        "Simple Screen · Холст" => "Simple Screen · Canvas",
         "Simple Screen · Выбор области" => "Simple Screen · Select area",
-        "Запись сочетания" => "Record shortcut",
         "Закрыть текущий снимок без сохранения правок?" => {
             "Discard your unsaved changes?"
         }
@@ -141,9 +96,6 @@ pub fn tr(s: &str) -> &str {
             "Click the image and start typing"
         }
         "Обведите участок для размытия" => "Drag over the area to blur",
-        "Перетащите стрелку, подпись или размытие" => {
-            "Drag an arrow, caption or blur to move it"
-        }
         "Enter — готово, Esc — отмена" => "Enter to finish, Esc to cancel",
         "Последняя правка отменена." => "Last edit undone.",
         "Открыть Simple Screen" => "Open Simple Screen",
@@ -152,9 +104,6 @@ pub fn tr(s: &str) -> &str {
         "Сочетания сохранены." => "Shortcuts saved.",
         "Сочетания работают и в трее." => {
             "Shortcuts work while Simple Screen is in the tray."
-        }
-        "Нажмите «Применить», чтобы сохранить." => {
-            "Click Apply to save your shortcuts."
         }
         "PNG сохранён." => "PNG saved.",
         "Снимок скопирован." => "Screenshot copied.",
@@ -173,9 +122,6 @@ pub fn tr(s: &str) -> &str {
         }
         "Не удалось связаться со значком Simple Screen в трее." => {
             "Could not connect to Simple Screen in the tray."
-        }
-        "Не удалось создать дочернее окно Windows" => {
-            "Could not create the editor window."
         }
         "Недопустимый размер изображения" => {
             "Invalid image dimensions."
@@ -232,7 +178,6 @@ pub fn tr(s: &str) -> &str {
         "Сочетание занято или недоступно" => {
             "Shortcut in use or unavailable"
         }
-        "Ошибка диалога сохранения Windows" => "Windows save dialog error",
         _ => s,
     }
 }

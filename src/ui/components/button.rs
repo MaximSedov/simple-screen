@@ -7,7 +7,6 @@ use dioxus_primitives::merge_attributes;
 pub enum ButtonVariant {
     #[default]
     Primary,
-    Secondary,
     Outline,
     Ghost,
 }
@@ -16,7 +15,6 @@ impl ButtonVariant {
     pub fn class(&self) -> &'static str {
         match self {
             ButtonVariant::Primary => "primary",
-            ButtonVariant::Secondary => "secondary",
             ButtonVariant::Outline => "outline",
             ButtonVariant::Ghost => "ghost",
         }
@@ -48,6 +46,8 @@ pub fn Button(
     #[props(extends=button)]
     attributes: Vec<Attribute>,
     onclick: Option<EventHandler<MouseEvent>>,
+    onkeydown: Option<EventHandler<KeyboardEvent>>,
+    onblur: Option<EventHandler<FocusEvent>>,
     children: Element,
 ) -> Element {
     let base = attributes!(button {
@@ -59,6 +59,16 @@ pub fn Button(
 
     rsx! {
         button {
+            onkeydown: move |e| {
+                if let Some(handler) = onkeydown {
+                    handler.call(e)
+                }
+            },
+            onblur: move |e| {
+                if let Some(handler) = onblur {
+                    handler.call(e)
+                }
+            },
             onclick: move |event| {
                 if let Some(f) = &onclick {
                     f.call(event);

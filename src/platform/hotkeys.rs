@@ -1,4 +1,4 @@
-use crate::bitmap::Result;
+use crate::AppResult;
 use std::{
     fs,
     io::{ErrorKind, Write},
@@ -45,12 +45,12 @@ impl Shortcut {
         parts.push(self.key_name().unwrap_or_default());
         parts.join("+")
     }
-    pub fn valid_for_capture(self) -> Result<String> {
+    pub fn valid_for_capture(self) -> AppResult<String> {
         let value = self.display();
         Self::parse(&value)?;
         Ok(value)
     }
-    fn parse(text: &str) -> Result<Self> {
+    fn parse(text: &str) -> AppResult<Self> {
         let mut mods = 0;
         let mut key = None;
         for token in text.split('+').map(|s| s.trim().to_ascii_uppercase()) {
@@ -92,14 +92,21 @@ impl Shortcut {
     }
 }
 
-fn settings_path() -> Result<PathBuf> {
+#[cfg(test)]
+fn settings_path() -> AppResult<PathBuf> {
+    thread_local! { static TEST_DIR: tempfile::TempDir = tempfile::tempdir().unwrap(); }
+    Ok(TEST_DIR.with(|dir| dir.path().join("hotkeys.txt")))
+}
+
+#[cfg(not(test))]
+fn settings_path() -> AppResult<PathBuf> {
     Ok(
         PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("Недоступна папка настроек Windows")?)
             .join("SimpleScreen")
             .join("hotkeys.txt"),
     )
 }
-pub fn load() -> Result<[String; 2]> {
+pub fn load() -> AppResult<[String; 2]> {
     let data = match fs::read_to_string(settings_path()?) {
         Ok(s) => s,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(DEFAULTS.map(str::to_owned)),
@@ -111,7 +118,7 @@ pub fn load() -> Result<[String; 2]> {
         _ => Err("Повреждён файл настроек горячих клавиш.".into()),
     }
 }
-fn save(names: &[String; 2]) -> Result<()> {
+fn save(names: &[String; 2]) -> AppResult<()> {
     let path = settings_path()?;
     let dir = path.parent().unwrap();
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -138,7 +145,7 @@ impl Hotkeys {
     pub fn registered(&self, key: Shortcut) -> bool {
         self.active.iter().any(|(s, _)| *s == key)
     }
-    pub fn apply(&mut self, names: &[String; 2], persist: bool) -> Result<()> {
+    pub fn apply(&mut self, names: &[String; 2], persist: bool) -> AppResult<()> {
         let desired = [Shortcut::parse(&names[0])?, Shortcut::parse(&names[1])?];
         if desired[0] == desired[1] {
             return Err("Для двух режимов нужны разные сочетания.".into());

@@ -1,7 +1,10 @@
 use crate::{
-    bitmap::{wide, Result},
-    hotkeys::{self, Hotkeys},
-    ui::{hwnd, warn},
+    platform::{
+        hotkeys::{self, Hotkeys},
+        wide,
+        window::{hwnd, warn},
+    },
+    AppResult,
 };
 use native_windows_gui as nwg;
 use std::{
@@ -50,7 +53,7 @@ impl Tray {
         hwnd(&self.window.handle)
     }
 
-    fn register_keys(&self) -> Result<()> {
+    fn register_keys(&self) -> AppResult<()> {
         let keys = hotkeys::load().unwrap_or_else(|_| hotkeys::DEFAULTS.map(str::to_owned));
         self.hotkeys.borrow_mut().apply(&keys, false)
     }
@@ -68,7 +71,7 @@ impl Tray {
         data
     }
 
-    fn add_icon(&self) -> Result<()> {
+    fn add_icon(&self) -> AppResult<()> {
         let mut data = self.icon_data();
         unsafe {
             if Shell_NotifyIconW(NIM_ADD, &mut data) == 0 {
@@ -148,7 +151,7 @@ impl Tray {
         }
     }
 
-    fn launch(&self, action: usize) -> Result<()> {
+    fn launch(&self, action: usize) -> AppResult<()> {
         let host = self.handle() as usize;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut child = Command::new(exe)
@@ -250,7 +253,7 @@ impl Drop for Tray {
     }
 }
 
-pub fn run() -> Result<()> {
+pub fn run() -> AppResult<()> {
     // The local namespace gives each interactive Windows session its own tray icon.
     let mutex =
         unsafe { CreateMutexW(null_mut(), 0, wide("Local\\SimpleScreen.Tray.v1").as_ptr()) };
@@ -282,7 +285,7 @@ pub fn run() -> Result<()> {
     result
 }
 
-fn run_host() -> Result<()> {
+fn run_host() -> AppResult<()> {
     let mut window = nwg::Window::default();
     nwg::Window::builder()
         .title(HOST_TITLE)

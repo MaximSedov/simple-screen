@@ -8,10 +8,6 @@ impl Point {
     pub fn new(x: i32, y: i32) -> Self {
         Self { x, y }
     }
-
-    pub fn from_message(l: isize) -> Self {
-        Self::new(l as i16 as i32, (l >> 16) as i16 as i32)
-    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -22,7 +18,12 @@ pub struct Area {
     pub h: i32,
 }
 
+pub const FRAME_WIDTH: f32 = 3.5;
+
 impl Area {
+    pub fn frame_radius(self) -> f32 {
+        (self.w.min(self.h) as f32 * 0.5).min(14.0)
+    }
     pub fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
         Self { x, y, w, h }
     }

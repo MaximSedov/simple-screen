@@ -1,6 +1,7 @@
 use crate::{
-    bitmap::{Bitmap, Result},
+    editor::bitmap::Bitmap,
     geometry::{Area, Point},
+    AppResult,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +16,10 @@ pub enum Annotation {
         at: Point,
         size: Point,
         value: String,
+        color: [u8; 3],
+    },
+    RoundedRect {
+        area: Area,
         color: [u8; 3],
     },
     Blur(Area),
@@ -40,7 +45,7 @@ impl Annotation {
                 Area::new(r.x - 5, r.y - 5, r.w + 10, r.h + 10)
             }
             Self::Text { at, size, .. } => Area::new(at.x, at.y, size.x, size.y),
-            Self::Blur(r) => *r,
+            Self::RoundedRect { area: r, .. } | Self::Blur(r) => *r,
         }
     }
     fn curve(a: Point, b: Point, style: usize, t: f32) -> (f32, f32) {
@@ -49,6 +54,14 @@ impl Annotation {
         (a.x as f32 + t * dx - k * dy, a.y as f32 + t * dy + k * dx)
     }
     pub fn hit(&self, p: Point, tolerance: f32) -> bool {
+        if let Self::RoundedRect { area, .. } = self {
+            let (hw, hh) = (area.w as f32 * 0.5, area.h as f32 * 0.5);
+            let radius = area.frame_radius();
+            let x = ((p.x - area.x) as f32 - hw).abs() - (hw - radius);
+            let y = ((p.y - area.y) as f32 - hh).abs() - (hh - radius);
+            let edge = x.max(0.0).hypot(y.max(0.0)) + x.max(y).min(0.0) - radius;
+            return edge <= tolerance && edge >= -tolerance - crate::geometry::FRAME_WIDTH;
+        }
         let Self::Arrow {
             from, to, style, ..
         } = self
@@ -88,14 +101,14 @@ impl Annotation {
                 *to = shift(*to);
             }
             Self::Text { at, .. } => *at = shift(*at),
-            Self::Blur(r) => {
+            Self::RoundedRect { area: r, .. } | Self::Blur(r) => {
                 r.x += dx;
                 r.y += dy;
             }
         }
         result
     }
-    pub fn render(&self, target: &mut Bitmap, original: (i32, i32)) -> Result<()> {
+    pub fn render(&self, target: &mut Bitmap, original: (i32, i32)) -> AppResult<()> {
         let (sx, sy) = (
             target.w as f32 / original.0 as f32,
             target.h as f32 / original.1 as f32,
@@ -122,6 +135,13 @@ impl Annotation {
                 *color,
                 (32.0 * scale).round().max(1.0) as i32,
             )?,
+            Self::RoundedRect { area, color } => {
+                let bounds = Area::between(
+                    point(Point::new(area.x, area.y)),
+                    point(Point::new(area.x + area.w, area.y + area.h)),
+                );
+                target.rounded_frame(bounds, area.frame_radius() * scale, *color, scale);
+            }
             Self::Blur(r) => {
                 let area = Area::between(
                     point(Point::new(r.x, r.y)),
@@ -133,35 +153,5 @@ impl Annotation {
             }
         }
         Ok(())
-    }
-}
-
-pub struct Document {
-    pub original: Bitmap,
-    pub objects: Vec<Annotation>,
-}
-impl Document {
-    pub fn new(original: Bitmap) -> Self {
-        Self {
-            original,
-            objects: Vec::new(),
-        }
-    }
-    pub fn size(&self) -> (i32, i32) {
-        (self.original.w, self.original.h)
-    }
-    pub fn prefix(&self, w: i32, h: i32, count: usize) -> Result<Bitmap> {
-        let mut image = self.original.thumbnail(w, h)?;
-        for object in &self.objects[..count] {
-            object.render(&mut image, self.size())?;
-        }
-        Ok(image)
-    }
-    pub fn export(&self, action: impl FnOnce(&Bitmap) -> Result<()>) -> Result<()> {
-        if self.objects.is_empty() {
-            return action(&self.original);
-        }
-        let image = self.prefix(self.original.w, self.original.h, self.objects.len())?;
-        action(&image)
     }
 }

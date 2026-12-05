@@ -1,4 +1,5 @@
 use crate::geometry::{Area, Point};
+use crate::{platform::wide, AppResult};
 use std::{
     io::{self, Write},
     mem::{size_of, zeroed},
@@ -10,11 +11,6 @@ use winapi::{
     shared::windef::{HBITMAP, HDC, HGDIOBJ},
     um::{wingdi::*, winuser::*},
 };
-
-pub type Result<T> = std::result::Result<T, String>;
-pub fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
 
 pub fn header(w: i32, h: i32) -> BITMAPINFOHEADER {
     BITMAPINFOHEADER {
@@ -48,10 +44,7 @@ impl Drop for Bitmap {
 }
 
 impl Bitmap {
-    pub fn dc(&self) -> HDC {
-        self.dc
-    }
-    pub fn new(w: i32, h: i32) -> Result<Self> {
+    pub fn new(w: i32, h: i32) -> AppResult<Self> {
         if w <= 0 || h <= 0 || (w as i64 * h as i64) > i32::MAX as i64 / 4 {
             return Err("Недопустимый размер изображения".into());
         }
@@ -87,7 +80,7 @@ impl Bitmap {
         }
     }
 
-    pub fn capture() -> Result<(Self, Area)> {
+    pub fn capture() -> AppResult<(Self, Area)> {
         unsafe {
             let area = Area::new(
                 GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -133,7 +126,7 @@ impl Bitmap {
             slice::from_raw_parts_mut(self.bits.as_ptr(), self.w as usize * self.h as usize * 4)
         }
     }
-    pub fn crop(&self, area: Area) -> Result<Self> {
+    pub fn crop(&self, area: Area) -> AppResult<Self> {
         let out = Self::new(area.w, area.h)?;
         if unsafe {
             BitBlt(
@@ -148,7 +141,7 @@ impl Bitmap {
     pub fn restore(&mut self, patch: &Bitmap, at: Point) {
         patch.paint(self.dc, Area::new(at.x, at.y, patch.w, patch.h));
     }
-    pub fn thumbnail(&self, w: i32, h: i32) -> Result<Self> {
+    pub fn thumbnail(&self, w: i32, h: i32) -> AppResult<Self> {
         let mut out = Self::new(w, h)?;
         self.paint(out.dc, Area::new(0, 0, w, h));
         if (w, h) != (self.w, self.h) {
@@ -173,7 +166,24 @@ impl Bitmap {
             }
         }
     }
-    pub fn png(&self, output: impl Write) -> Result<()> {
+    // A top-down 32-bit BMP shares the DIB's byte layout, so preview frames need no compression or color conversion.
+    pub fn bmp(&self) -> Vec<u8> {
+        let pixels = self.bytes();
+        let mut bytes = Vec::with_capacity(54 + pixels.len());
+        bytes.extend_from_slice(b"BM");
+        bytes.extend_from_slice(&((54 + pixels.len()) as u32).to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&54u32.to_le_bytes());
+        bytes.extend_from_slice(&40u32.to_le_bytes());
+        bytes.extend_from_slice(&self.w.to_le_bytes());
+        bytes.extend_from_slice(&(-self.h).to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&32u16.to_le_bytes());
+        bytes.extend_from_slice(&[0; 24]);
+        bytes.extend_from_slice(pixels);
+        bytes
+    }
+    pub fn png(&self, output: impl Write) -> AppResult<()> {
         let mut enc = png::Encoder::new(output, self.w as u32, self.h as u32);
         enc.set_color(png::ColorType::Rgb);
         enc.set_depth(png::BitDepth::Eight);
@@ -225,7 +235,7 @@ impl Bitmap {
         }
     }
 
-    pub(crate) fn with_text_font<T>(&self, height: i32, f: impl FnOnce(HDC) -> T) -> Result<T> {
+    fn with_text_font<T>(&self, height: i32, f: impl FnOnce(HDC) -> T) -> AppResult<T> {
         unsafe {
             let font = CreateFontW(
                 -height,
@@ -253,7 +263,7 @@ impl Bitmap {
             Ok(result)
         }
     }
-    pub fn text_size(&self, text: &str) -> Result<Point> {
+    pub fn text_size(&self, text: &str) -> AppResult<Point> {
         let content: Vec<_> = text.encode_utf16().collect();
         self.with_text_font(32, |dc| unsafe {
             let mut size = zeroed();
@@ -264,7 +274,7 @@ impl Bitmap {
             }
         })?
     }
-    pub fn text(&mut self, at: Point, text: &str, color: [u8; 3], height: i32) -> Result<()> {
+    pub fn text(&mut self, at: Point, text: &str, color: [u8; 3], height: i32) -> AppResult<()> {
         let content: Vec<u16> = text.encode_utf16().collect();
         let (measured, extent, ok) = self.with_text_font(height, |_| unsafe {
             SetBkMode(self.dc, TRANSPARENT as i32);
@@ -303,6 +313,53 @@ impl Bitmap {
             }
         }
         Ok(())
+    }
+
+    pub fn rounded_frame(&mut self, area: Area, radius: f32, color: [u8; 3], scale: f32) {
+        let short = area.w.min(area.h) as f32;
+        if short <= 0.0 {
+            return;
+        }
+        let width = (crate::geometry::FRAME_WIDTH * scale)
+            .max(0.5)
+            .min(short * 0.8);
+        let inset = width * 0.5;
+        let x = area.x as f32 + inset;
+        let y = area.y as f32 + inset;
+        let right = (area.x + area.w) as f32 - inset;
+        let bottom = (area.y + area.h) as f32 - inset;
+        let r = (radius.min(short * 0.5) - inset).max(0.0);
+        // Cubic control-point offset for a quarter circle.
+        let k = 0.552_284_8 * r;
+        let mut path = PathBuilder::new();
+        path.move_to(x + r, y);
+        path.line_to(right - r, y);
+        path.cubic_to(right - r + k, y, right, y + r - k, right, y + r);
+        path.line_to(right, bottom - r);
+        path.cubic_to(
+            right,
+            bottom - r + k,
+            right - r + k,
+            bottom,
+            right - r,
+            bottom,
+        );
+        path.line_to(x + r, bottom);
+        path.cubic_to(x + r - k, bottom, x, bottom - r + k, x, bottom - r);
+        path.line_to(x, y + r);
+        path.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+        path.close();
+        if let Some(path) = path.finish() {
+            let (w, h) = (self.w as u32, self.h as u32);
+            let mut surface = PixmapMut::from_bytes(self.bytes_mut(), w, h).unwrap();
+            let mut ink = Paint::default();
+            ink.set_color_rgba8(color[2], color[1], color[0], 255);
+            let stroke = Stroke {
+                width,
+                ..Stroke::default()
+            };
+            surface.stroke_path(&path, &ink, &stroke, Transform::identity(), None);
+        }
     }
 
     pub fn arrow(&mut self, a: Point, b: Point, style: usize, color: [u8; 3], scale: f32) {

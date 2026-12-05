@@ -1,17 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod annotation;
 mod app;
-mod bitmap;
-mod caption;
-mod components;
 mod editor;
-mod export;
-mod frontend;
 mod geometry;
-mod hotkeys;
+mod platform;
 mod preferences;
-mod tray;
 mod ui;
+
+use platform::{tray, window};
+
+type AppResult<T> = std::result::Result<T, String>;
+
 // Group icon resource defined in app-icon.rc.
 const APP_ICON_ID: u16 = 1;
 fn main() {
@@ -21,7 +19,7 @@ fn main() {
         );
     }
     if let Err(e) = native_windows_gui::init() {
-        ui::warn(std::ptr::null_mut(), &e.to_string());
+        window::warn(std::ptr::null_mut(), &e.to_string());
         return;
     }
     let mut args = std::env::args().skip(1);
@@ -36,9 +34,9 @@ fn main() {
             .unwrap_or(tray::OPEN);
         if unsafe { winapi::um::winuser::IsWindow(host) } != 0 {
             app::prepare_window(host, action);
-            frontend::launch();
+            ui::launch();
         }
     } else if let Err(e) = tray::run() {
-        ui::warn(std::ptr::null_mut(), &e);
+        window::warn(std::ptr::null_mut(), &e);
     }
 }

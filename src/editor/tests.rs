@@ -1,11 +1,8 @@
 use super::*;
-use std::ptr::{null, null_mut};
-use winapi::um::wingdi::*;
 
 #[test]
 fn inline_caption_uses_image_coordinates_and_empty_drafts_leave_history_intact() {
-    nwg::init().unwrap();
-    let editor = Editor::new().unwrap();
+    let editor = Editor::new();
     let bitmap = Bitmap::new(1280, 960).unwrap();
     let view = editor.view(&bitmap);
     let click = Point::new(view.x + view.w / 3, view.y + view.h / 2);
@@ -13,11 +10,11 @@ fn inline_caption_uses_image_coordinates_and_empty_drafts_leave_history_intact()
     editor.install(bitmap);
     editor.select_tool(Tool::Text);
     editor.down(click).unwrap();
-    editor.caption.input.set_text("Привет, Max!");
+    editor.draft.replace("Привет, Max!".to_owned());
     assert!(editor.doc.borrow().as_ref().unwrap().objects.is_empty());
 
     editor.down(Point::new(click.x + 25, click.y + 10)).unwrap();
-    editor.caption.input.set_text("discard me");
+    editor.draft.replace("discard me".to_owned());
     editor.cancel_caption();
     editor.down(click).unwrap();
     editor.finish_caption().unwrap();
@@ -34,61 +31,25 @@ fn inline_caption_uses_image_coordinates_and_empty_drafts_leave_history_intact()
 }
 
 #[test]
-fn drag_frame_reaches_window_in_one_blit() {
-    nwg::init().unwrap();
-    let editor = Editor::new().unwrap();
-    let image = Bitmap::new(280, 160).unwrap();
-    let view = editor.view(&image);
-    editor.install(image);
+fn drag_preview_delivers_a_complete_frame_without_modifying_the_document() {
+    let editor = Editor::new();
+    editor.install(Bitmap::new(280, 160).unwrap());
+    let original = editor.preview_bytes().unwrap();
+    let view = editor.view(&editor.doc.borrow().as_ref().unwrap().original);
     editor.down(Point::new(view.x + 12, view.y + 15)).unwrap();
     editor.motion(Point::new(view.x + 100, view.y + 55));
-    // Record precisely what the paint handler sends to the destination DC.
-    let bytes = unsafe {
-        let dc = CreateEnhMetaFileW(null_mut(), null(), null(), null());
-        assert!(!dc.is_null());
-        editor.paint(dc);
-        let file = CloseEnhMetaFile(dc);
-        let size = GetEnhMetaFileBits(file, 0, null_mut());
-        let mut bytes = vec![0; size as usize];
-        GetEnhMetaFileBits(file, size, bytes.as_mut_ptr());
-        DeleteEnhMetaFile(file);
-        bytes
-    };
-    let mut draws = Vec::new();
-    let mut pos = 0;
-    while pos + 8 <= bytes.len() {
-        let typ = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap());
-        let size = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
-        assert!(size >= 8);
-        if matches!(
-            typ,
-            EMR_BITBLT
-                | EMR_STRETCHBLT
-                | EMR_STRETCHDIBITS
-                | EMR_RECTANGLE
-                | EMR_EXTTEXTOUTW
-                | EMR_LINETO
-                | EMR_FILLRGN
-                | EMR_ROUNDRECT
-        ) {
-            draws.push(typ);
-        }
-        pos += size;
-    }
-    assert!(
-        matches!(
-            draws.as_slice(),
-            [EMR_BITBLT | EMR_STRETCHBLT | EMR_STRETCHDIBITS]
-        ),
-        "intermediate drawing operations on the window: {draws:?}"
-    );
+    let preview = editor.preview_bytes().unwrap();
+    assert_eq!(preview.len(), 54 + 280 * 160 * 4);
+    assert_eq!(&preview[..2], b"BM");
+    assert_ne!(original, preview);
+    editor.cancel_drag();
+    assert_eq!(original, editor.preview_bytes().unwrap());
 }
 
 #[test]
 fn move_tool_repositions_every_annotation_and_export_uses_new_coordinates() {
-    nwg::init().unwrap();
-    let editor = Editor::new().unwrap();
-    for tool in [Tool::Arrow, Tool::Text, Tool::Blur] {
+    let editor = Editor::new();
+    for tool in [Tool::Arrow, Tool::Text, Tool::Blur, Tool::RoundedRect] {
         let mut bitmap = Bitmap::new(280, 160).unwrap();
         for (i, p) in bitmap
             .bytes_mut()
@@ -108,7 +69,7 @@ fn move_tool_repositions_every_annotation_and_export_uses_new_coordinates() {
         select(tool);
         editor.down(point(20, 25)).unwrap();
         if tool == Tool::Text {
-            editor.caption.input.set_text("Тест");
+            editor.draft.replace("Тест".to_owned());
             editor.finish_caption().unwrap();
         }
         editor.up(point(90, 65)).unwrap();
@@ -130,9 +91,23 @@ fn move_tool_repositions_every_annotation_and_export_uses_new_coordinates() {
         assert_ne!(before, original);
         let original_object = editor.doc.borrow().as_ref().unwrap().objects[0].clone();
         select(Tool::Move);
-        editor.down(point(48, 41)).unwrap();
-        editor.motion(point(168, 76));
-        editor.up(point(168, 76)).unwrap();
+        let grab_y = if tool == Tool::RoundedRect {
+            let at = |x: usize, y: usize| (y * 280 + x) * 4;
+            for (x, y) in [(20, 25), (48, 41)] {
+                let i = at(x, y);
+                assert_eq!(&before[i..i + 4], &original[i..i + 4]);
+            }
+            let i = at(48, 26);
+            let [r, g, b] = COLORS[editor.color.get()].1;
+            assert_eq!(&before[i..i + 3], &[b, g, r]);
+            assert!(!original_object.hit(Point::new(48, 41), 5.0));
+            26
+        } else {
+            41
+        };
+        editor.down(point(48, grab_y)).unwrap();
+        editor.motion(point(168, grab_y + 35));
+        editor.up(point(168, grab_y + 35)).unwrap();
         assert_eq!(
             editor.doc.borrow().as_ref().unwrap().objects[0],
             original_object.moved(Point::new(120, 35), 280, 160)
