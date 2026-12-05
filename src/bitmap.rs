@@ -48,6 +48,9 @@ impl Drop for Bitmap {
 }
 
 impl Bitmap {
+    pub fn dc(&self) -> HDC {
+        self.dc
+    }
     pub fn new(w: i32, h: i32) -> Result<Self> {
         if w <= 0 || h <= 0 || (w as i64 * h as i64) > i32::MAX as i64 / 4 {
             return Err("Недопустимый размер изображения".into());
@@ -146,8 +149,13 @@ impl Bitmap {
         patch.paint(self.dc, Area::new(at.x, at.y, patch.w, patch.h));
     }
     pub fn thumbnail(&self, w: i32, h: i32) -> Result<Self> {
-        let out = Self::new(w, h)?;
+        let mut out = Self::new(w, h)?;
         self.paint(out.dc, Area::new(0, 0, w, h));
+        if (w, h) != (self.w, self.h) {
+            for pixel in out.bytes_mut().as_chunks_mut::<4>().0 {
+                pixel[3] = 255;
+            }
+        }
         Ok(out)
     }
     pub fn paint(&self, target: HDC, area: Area) {
@@ -190,7 +198,7 @@ impl Bitmap {
         png.finish().map_err(|e| e.to_string())
     }
 
-    pub fn blur(&mut self, area: Area) {
+    pub fn blur(&mut self, area: Area, radius: usize) {
         let stride = self.w as usize;
         let pixels = self.bytes_mut();
         let mut line = vec![[0u8; 3]; area.w.max(area.h) as usize];
@@ -202,6 +210,7 @@ impl Bitmap {
                     (y as usize * stride + area.x as usize) * 4,
                     4,
                     &mut line[..area.w as usize],
+                    radius,
                 );
             }
             for x in area.x..area.x + area.w {
@@ -210,16 +219,16 @@ impl Bitmap {
                     (area.y as usize * stride + x as usize) * 4,
                     stride * 4,
                     &mut line[..area.h as usize],
+                    radius,
                 );
             }
         }
     }
 
-    pub fn text(&mut self, at: Point, text: &str, color: [u8; 3]) -> Result<()> {
-        let content: Vec<u16> = text.encode_utf16().collect();
+    pub(crate) fn with_text_font<T>(&self, height: i32, f: impl FnOnce(HDC) -> T) -> Result<T> {
         unsafe {
             let font = CreateFontW(
-                -32,
+                -height,
                 0,
                 0,
                 0,
@@ -238,14 +247,35 @@ impl Bitmap {
                 return Err("Не удалось открыть шрифт".into());
             }
             let old = SelectObject(self.dc, font as _);
+            let result = f(self.dc);
+            SelectObject(self.dc, old);
+            DeleteObject(font as _);
+            Ok(result)
+        }
+    }
+    pub fn text_size(&self, text: &str) -> Result<Point> {
+        let content: Vec<_> = text.encode_utf16().collect();
+        self.with_text_font(32, |dc| unsafe {
+            let mut size = zeroed();
+            if GetTextExtentPoint32W(dc, content.as_ptr(), content.len() as i32, &mut size) == 0 {
+                Err("Не удалось измерить подпись".into())
+            } else {
+                Ok(Point::new(size.cx, size.cy))
+            }
+        })?
+    }
+    pub fn text(&mut self, at: Point, text: &str, color: [u8; 3], height: i32) -> Result<()> {
+        let content: Vec<u16> = text.encode_utf16().collect();
+        let (measured, extent, ok) = self.with_text_font(height, |_| unsafe {
             SetBkMode(self.dc, TRANSPARENT as i32);
             SetTextColor(self.dc, RGB(color[0], color[1], color[2]));
             let mut extent = zeroed();
             let measured =
                 GetTextExtentPoint32W(self.dc, content.as_ptr(), content.len() as i32, &mut extent);
             let ok = TextOutW(self.dc, at.x, at.y, content.as_ptr(), content.len() as i32);
-            SelectObject(self.dc, old);
-            DeleteObject(font as _);
+            (measured, extent, ok)
+        })?;
+        {
             if ok == 0 {
                 return Err(io::Error::last_os_error().to_string());
             }
@@ -275,14 +305,14 @@ impl Bitmap {
         Ok(())
     }
 
-    pub fn arrow(&mut self, a: Point, b: Point, style: usize, color: [u8; 3]) {
+    pub fn arrow(&mut self, a: Point, b: Point, style: usize, color: [u8; 3], scale: f32) {
         let (w, h) = (self.w as u32, self.h as u32);
         let mut surface = PixmapMut::from_bytes(self.bytes_mut(), w, h).unwrap();
         let (x, y) = (a.x as f32, a.y as f32);
         let (u, v) = (b.x as f32, b.y as f32);
         let (dx, dy) = (u - x, v - y);
         let length = dx.hypot(dy);
-        if length < 2.0 {
+        if length < 0.1 {
             return;
         }
         let bend = if style == 1 { 0.25 } else { 0.0 };
@@ -293,7 +323,7 @@ impl Bitmap {
         path.move_to(x, y);
         path.quad_to(cx, cy, u, v);
         let stroke = Stroke {
-            width: 3.5,
+            width: (3.5 * scale).max(0.5),
             line_cap: LineCap::Round,
             ..Stroke::default()
         };
@@ -302,7 +332,7 @@ impl Bitmap {
         }
         let mut head = |tx: f32, ty: f32, ox: f32, oy: f32| {
             let angle = (ty - oy).atan2(tx - ox);
-            let size = (length * 0.36).clamp(2.0, 19.0);
+            let size = (length * 0.36).clamp(2.0 * scale, 19.0 * scale);
             let (ux, uy) = (angle.cos() * size, angle.sin() * size);
             let mut p = PathBuilder::new();
             p.move_to(tx, ty);
@@ -320,7 +350,7 @@ impl Bitmap {
     }
 }
 
-fn blur_line(pixels: &mut [u8], start: usize, step: usize, line: &mut [[u8; 3]]) {
+fn blur_line(pixels: &mut [u8], start: usize, step: usize, line: &mut [[u8; 3]], radius: usize) {
     let n = line.len();
     if n <= 1 {
         return;
@@ -328,7 +358,6 @@ fn blur_line(pixels: &mut [u8], start: usize, step: usize, line: &mut [[u8; 3]])
     for (i, p) in line.iter_mut().enumerate() {
         p.copy_from_slice(&pixels[start + i * step..start + i * step + 3]);
     }
-    let radius = 12;
     let mut sum = [0i32; 3];
     for p in &line[..(radius + 1).min(n)] {
         for c in 0..3 {
@@ -381,6 +410,7 @@ mod tests {
                 Point::new(112, 30),
                 style,
                 [217, 18, 40],
+                1.0,
             );
             let ink = [40, 18, 217, 255];
             assert!(img.bytes().as_chunks::<4>().0.contains(&ink));
@@ -396,7 +426,8 @@ mod tests {
     #[test]
     fn cyrillic_text_uses_opaque_selected_color() {
         let mut img = white(180, 50);
-        img.text(Point::new(3, 2), "Привет", [20, 85, 180]).unwrap();
+        img.text(Point::new(3, 2), "Привет", [20, 85, 180], 32)
+            .unwrap();
         let pixels = img.bytes().as_chunks::<4>().0;
         assert!(pixels.contains(&[180, 85, 20, 255]));
         assert!(pixels.iter().all(|p| p[3] == 255));
@@ -415,7 +446,7 @@ mod tests {
         }
         let original = img.bytes().to_vec();
         let restore = img.crop(r).unwrap();
-        img.blur(r);
+        img.blur(r, 12);
         for (i, p) in img.bytes().as_chunks::<4>().0.iter().enumerate() {
             let at = Point::new(i as i32 % img.w, i as i32 / img.w);
             if r.contains(at) {

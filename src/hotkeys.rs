@@ -15,6 +15,41 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
+    pub fn from_keys(key: usize, mods: u32) -> Option<Self> {
+        let key = u32::try_from(key).ok()?;
+        let candidate = Self { key, mods };
+        candidate.key_name().map(|_| candidate)
+    }
+    fn key_name(self) -> Option<String> {
+        match self.key {
+            0x30..=0x39 | 0x41..=0x5a => Some(char::from_u32(self.key)?.to_string()),
+            k if (VK_F1 as u32..=VK_F24 as u32).contains(&k) => {
+                Some(format!("F{}", k - VK_F1 as u32 + 1))
+            }
+            k if k == VK_SNAPSHOT as u32 => Some("PrintScreen".into()),
+            _ => None,
+        }
+    }
+    pub fn display(self) -> String {
+        let mut parts = Vec::new();
+        for (flag, name) in [
+            (MOD_CONTROL, "Ctrl"),
+            (MOD_ALT, "Alt"),
+            (MOD_SHIFT, "Shift"),
+            (MOD_WIN, "Win"),
+        ] {
+            if self.mods & flag as u32 != 0 {
+                parts.push(name.to_string());
+            }
+        }
+        parts.push(self.key_name().unwrap_or_default());
+        parts.join("+")
+    }
+    pub fn valid_for_capture(self) -> Result<String> {
+        let value = self.display();
+        Self::parse(&value)?;
+        Ok(value)
+    }
     fn parse(text: &str) -> Result<Self> {
         let mut mods = 0;
         let mut key = None;
@@ -100,6 +135,9 @@ impl Hotkeys {
     pub fn mode(&self, id: i32) -> Option<usize> {
         self.active.iter().position(|(_, n)| *n == id)
     }
+    pub fn registered(&self, key: Shortcut) -> bool {
+        self.active.iter().any(|(s, _)| *s == key)
+    }
     pub fn apply(&mut self, names: &[String; 2], persist: bool) -> Result<()> {
         let desired = [Shortcut::parse(&names[0])?, Shortcut::parse(&names[1])?];
         if desired[0] == desired[1] {
@@ -120,7 +158,8 @@ impl Hotkeys {
                     == 0
                 {
                     return Err(format!(
-                        "Windows не зарегистрировала {}. Выберите другое сочетание.",
+                        "{}: {}.",
+                        crate::preferences::tr("Сочетание занято или недоступно"),
                         names[index]
                     ));
                 }

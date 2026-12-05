@@ -1,40 +1,27 @@
 # Simple Screen
 
-**[Скачать приложение для Windows x64 (.exe)](https://github.com/MaximSedov/simple-screen/releases/download/v0.1.0/simple-screen.exe)** · [Скачать инструкцию на русском (.txt)](https://github.com/MaximSedov/simple-screen/releases/download/v0.1.0/Simple-Screen-guide-ru.txt)
+**[Download Simple Screen v0.1.1 for Windows x64 (.exe)](https://github.com/MaximSedov/simple-screen/releases/download/v0.1.1/simple-screen.exe)** · [Read the English user guide](https://github.com/MaximSedov/simple-screen/blob/v0.1.1/USER_GUIDE.md)
 
-Приложение на Rust для захвата и разметки экрана в Windows 10 и 11 (x64). Интерфейс на русском языке использует Native Windows GUI и системные элементы Windows.
+Simple Screen captures your desktop or a selected area. Add arrows and captions, blur part of the image, then copy your screenshot or save it as a PNG.
 
-## Как сделать снимок
+Run the EXE and look for the green capture icon next to the Windows clock. If the editor needs WebView2, install the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and open Simple Screen again.
 
-Запустите `simple-screen.exe`. Окно можно свернуть. Горячие клавиши действуют, пока приложение запущено.
+## Take your first screenshot
 
-| Действие | Сочетание по умолчанию |
-| --- | --- |
-| Снять весь рабочий стол, включая все мониторы | Ctrl+Shift+F8 |
-| Выделить прямоугольную область мышью | Ctrl+Shift+F9 |
-| Отменить выбор области | Esc или правая кнопка мыши |
+1. Run `simple-screen.exe`.
+2. Press **Ctrl+Shift+F9** and drag over the area you want. To capture all monitors, press **Ctrl+Shift+F8**.
+3. Choose **Copy** in the editor and press **Ctrl+V** in a chat or document. Choose **Save PNG…** to keep a file.
 
-Оба режима также доступны кнопками в главном окне. Чтобы изменить сочетания, введите их в поля «Горячие клавиши» и нажмите «Применить». Поддерживаются Ctrl, Alt, Shift, Win, буквы A–Z, цифры, F1–F24 и PrintScreen. Настройки хранятся в `%LOCALAPPDATA%\SimpleScreen\hotkeys.txt`. Если новое сочетание занято, приложение покажет сообщение и сохранит предыдущие назначения.
+## Build from source
 
-## Редактор
-
-- **Стрелка.** Выберите прямую, изогнутую или двустороннюю форму и цвет. Протяните стрелку от начала к острию.
-- **Текст.** Введите подпись, выберите цвет и щёлкните в том месте снимка, где должен находиться левый верхний угол текста.
-- **Размытие.** Обведите прямоугольник мышью. Кнопка «Отменить правку» восстанавливает состояние до последней операции.
-- **Экспорт.** «Сохранить PNG…» открывает выбор файла. «Скопировать» помещает готовое изображение в буфер обмена Windows для вставки через Ctrl+V.
-
-Редактор показывает снимок целиком. Сохранение и копирование используют исходное разрешение. Кнопка «К захвату» освобождает память текущего снимка и возвращает в главное окно.
-
-## Сборка
-
-На Windows установите стабильный Rust для MSVC и Visual Studio Build Tools с компонентом «Разработка классических приложений на C++». Из корня проекта выполните
+On Windows x64, install the stable Rust MSVC toolchain and Visual Studio Build Tools with **Desktop development with C++**. The editor uses [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 ```powershell
 cargo build --release --locked
 .\target\release\simple-screen.exe
 ```
 
-Для проверки исходников
+To run the checks:
 
 ```powershell
 cargo test --locked

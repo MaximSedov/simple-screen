@@ -14,11 +14,14 @@ use winapi::{
 pub fn choose_path(owner: HWND) -> Result<Option<PathBuf>> {
     unsafe {
         let mut path = vec![0u16; 32768];
-        let name = wide("Снимок.png");
+        let name = wide(crate::preferences::tr("Снимок.png"));
         path[..name.len()].copy_from_slice(&name);
-        let filter = wide("Изображение PNG (*.png)\0*.png\0");
+        let filter = wide(&format!(
+            "{}\0*.png\0",
+            crate::preferences::tr("Изображение PNG (*.png)")
+        ));
         let extension = wide("png");
-        let title = wide("Сохранить снимок");
+        let title = wide(crate::preferences::tr("Сохранить снимок"));
         let mut dlg: OPENFILENAMEW = zeroed();
         dlg.lStructSize = size_of::<OPENFILENAMEW>() as u32;
         dlg.hwndOwner = owner;
@@ -31,7 +34,10 @@ pub fn choose_path(owner: HWND) -> Result<Option<PathBuf>> {
         if GetSaveFileNameW(&mut dlg) == 0 {
             let code = CommDlgExtendedError();
             if code != 0 {
-                return Err(format!("Ошибка диалога сохранения Windows ({code})"));
+                return Err(format!(
+                    "{} ({code})",
+                    crate::preferences::tr("Ошибка диалога сохранения Windows")
+                ));
             }
             return Ok(None);
         }

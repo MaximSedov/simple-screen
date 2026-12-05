@@ -1,24 +1,18 @@
-use crate::{
-    bitmap::wide,
-    geometry::{Area, Point},
-};
+use crate::{bitmap::wide, geometry::Area};
 use native_windows_gui as nwg;
 use std::{
     mem::zeroed,
     ptr::{null, null_mut},
 };
 use winapi::{
-    shared::windef::{HDC, HWND, RECT},
+    shared::windef::{HDC, HWND},
     um::{wingdi::*, winuser::*},
 };
 
 pub const WHITE: u32 = 0xffffff;
-pub const INK: u32 = 0x33231e;
-pub const MUTED: u32 = 0x74675e;
-pub const ACCENT: u32 = 0xae473d;
-pub const PAPER: u32 = 0xfaf9f8;
-pub const LINE: u32 = 0xe6dfdb;
-pub const BOARD: u32 = 0xeae7e4;
+pub const INK: u32 = 0x382d19;
+pub const ACCENT: u32 = 0x675c07;
+pub const BOARD: u32 = 0xe8eae7;
 
 pub fn hwnd(h: &nwg::ControlHandle) -> HWND {
     h.hwnd().unwrap()
@@ -28,9 +22,6 @@ pub fn dpi(h: HWND) -> i32 {
 }
 pub fn px(n: i32, d: i32) -> i32 {
     (n * d + 48) / 96
-}
-pub fn scaled(a: Area, d: i32) -> Area {
-    Area::new(px(a.x, d), px(a.y, d), px(a.w, d), px(a.h, d))
 }
 pub fn client(h: HWND) -> Area {
     unsafe {
@@ -42,6 +33,25 @@ pub fn client(h: HWND) -> Area {
 pub fn redraw(h: HWND) {
     unsafe {
         InvalidateRect(h, null(), 0);
+    }
+}
+// WebView2 can composite over sibling HWNDs even when the canvas is first in z-order.
+// The webview fills the parent client area, so both regions use client pixels.
+pub fn clip_webview_around_canvas(webview: HWND, client: Area, canvas: Area) {
+    unsafe {
+        let region = CreateRectRgnIndirect(&client.rect());
+        if region.is_null() {
+            return;
+        }
+        let hole = CreateRectRgnIndirect(&canvas.rect());
+        if !hole.is_null() {
+            let combined = CombineRgn(region, region, hole, RGN_DIFF);
+            DeleteObject(hole as _);
+            if combined != 0 && SetWindowRgn(webview, region, 1) != 0 {
+                return; // Windows owns the installed region.
+            }
+        }
+        DeleteObject(region as _);
     }
 }
 pub fn place(h: HWND, area: Area) {
@@ -129,122 +139,19 @@ pub fn label(dc: HDC, s: &str, r: Area, height: i32, weight: i32, color: u32, fl
         DeleteObject(font as _);
     }
 }
-pub fn caption(dc: HDC, s: &str, area: Area, size: i32, color: u32, d: i32) {
-    label(
-        dc,
-        s,
-        scaled(area, d),
-        px(size, d),
-        if size >= 18 { 600 } else { 400 },
-        color,
-        DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS,
-    );
-}
-pub fn button(parent: &nwg::Window, text: &str) -> std::result::Result<nwg::Button, nwg::NwgError> {
-    let mut button = nwg::Button::default();
-    nwg::Button::builder()
-        .parent(parent)
-        .text(text)
-        .size((1, 1))
-        .build(&mut button)?;
-    unsafe {
-        SendMessageW(hwnd(&button.handle), BM_SETSTYLE, BS_OWNERDRAW as _, 0);
-    }
-    Ok(button)
-}
-pub fn draw_button(item: &DRAWITEMSTRUCT, primary: bool, button: &nwg::Button) {
-    let d = dpi(item.hwndItem);
-    let r = item.rcItem;
-    let a = Area::new(r.left, r.top, r.right - r.left, r.bottom - r.top);
-    let pushed = item.itemState & ODS_SELECTED != 0;
-    let disabled = item.itemState & ODS_DISABLED != 0;
-    let (bg, fg) = if disabled {
-        (PAPER, MUTED)
-    } else if primary {
-        (if pushed { 0x823732 } else { ACCENT }, WHITE)
-    } else {
-        (if pushed { LINE } else { WHITE }, INK)
-    };
-    fill(item.hDC, a, if primary { bg } else { LINE });
-    fill(item.hDC, Area::new(a.x + 1, a.y + 1, a.w - 2, a.h - 2), bg);
-    label(
-        item.hDC,
-        &button.text(),
-        a,
-        px(14, d),
-        600,
-        fg,
-        DT_SINGLELINE | DT_CENTER | DT_VCENTER,
-    );
-    if item.itemState & ODS_FOCUS != 0 {
-        let r = Area::new(a.x + 4, a.y + 4, a.w - 8, a.h - 8);
-        unsafe {
-            DrawFocusRect(item.hDC, &r.rect());
-        }
-    }
-}
 pub fn border(dc: HDC, a: Area, c: u32) {
     fill(dc, Area::new(a.x, a.y, a.w, 1), c);
     fill(dc, Area::new(a.x, a.y + a.h - 1, a.w, 1), c);
     fill(dc, Area::new(a.x, a.y, 1, a.h), c);
     fill(dc, Area::new(a.x + a.w - 1, a.y, 1, a.h), c);
 }
-pub fn line(dc: HDC, a: Point, b: Point, color: u32, width: i32) {
-    unsafe {
-        let pen = CreatePen(PS_SOLID as i32, width, color);
-        let old = SelectObject(dc, pen as _);
-        MoveToEx(dc, a.x, a.y, null_mut());
-        LineTo(dc, b.x, b.y);
-        SelectObject(dc, old);
-        DeleteObject(pen as _);
-    }
-}
-pub fn edit(
-    parent: &nwg::Window,
-    text: &str,
-) -> std::result::Result<nwg::TextInput, nwg::NwgError> {
-    let mut input = nwg::TextInput::default();
-    nwg::TextInput::builder()
-        .parent(parent)
-        .text(text)
-        .size((1, 1))
-        .build(&mut input)?;
-    Ok(input)
-}
-pub fn combo(
-    parent: &nwg::Window,
-    options: &[&str],
-) -> std::result::Result<nwg::ComboBox<String>, nwg::NwgError> {
-    let mut c = nwg::ComboBox::default();
-    nwg::ComboBox::builder()
-        .parent(parent)
-        .size((1, 1))
-        .collection(options.iter().map(|s| s.to_string()).collect())
-        .selected_index(Some(0))
-        .build(&mut c)?;
-    unsafe {
-        SendMessageW(
-            hwnd(&c.handle),
-            winapi::um::commctrl::CB_SETMINVISIBLE,
-            8,
-            0,
-        );
-    }
-    Ok(c)
-}
 pub fn warn(h: HWND, text: &str) {
     unsafe {
         MessageBoxW(
             h,
-            wide(text).as_ptr(),
+            wide(crate::preferences::tr(text)).as_ptr(),
             wide("Simple Screen").as_ptr(),
             MB_OK | MB_ICONWARNING,
         );
     }
-}
-pub fn suggested(h: HWND, r: &RECT) {
-    place(
-        h,
-        Area::new(r.left, r.top, r.right - r.left, r.bottom - r.top),
-    );
 }
