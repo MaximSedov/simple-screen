@@ -7,8 +7,12 @@
 <p align="center">A screenshot tool for Windows. Capture a detail, point it out, and paste it into a conversation.</p>
 
 <p align="center">
-  <strong><a href="https://github.com/MaximSedov/simple-screen/releases/latest/download/simple-screen.exe">Download for Windows x64 (.exe)</a></strong>
-  &nbsp;·&nbsp;
+  <a href="https://github.com/MaximSedov/simple-screen/releases/latest/download/simple-screen-x64.msi"><img src="docs/images/download-installer.svg" alt="Download installer for Windows x64 (.msi)" width="218" height="44"></a>
+  &nbsp;
+  <a href="https://github.com/MaximSedov/simple-screen/releases/latest/download/simple-screen.exe"><img src="docs/images/download-portable.svg" alt="Download portable EXE for Windows x64" width="218" height="44"></a>
+</p>
+
+<p align="center">
   <a href="USER_GUIDE.md">User guide</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/MaximSedov/simple-screen/releases">Release notes</a>
@@ -16,11 +20,13 @@
 
 ![Simple Screen editor with a purple arrow and the caption “Longest hike” pointing to Friday on a bar chart.](docs/images/editor.jpg)
 
-The screenshots show **Simple Screen 1.0.0**. The download link serves the latest published release.
+The screenshots show **Simple Screen 1.0.0**. Both download buttons serve the latest published release for Windows x64.
+
+The EXE runs directly. The optional Windows installer adds Simple Screen to Start and can launch it in the tray when you sign in. [Installation and startup options](USER_GUIDE.md#install-simple-screen-or-run-the-standalone-exe).
 
 ## Take your first screenshot
 
-1. Run `simple-screen.exe`. Its purple icon appears in the Windows system tray, beside the clock. You may need to open the hidden icons menu.
+1. Open **Simple Screen** from Start after installation, or run the portable EXE. Its purple icon appears in the Windows system tray, beside the clock. You may need to open the hidden icons menu.
 2. Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F9</kbd> and drag around the part you want. For the entire desktop, including all monitors, press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>F8</kbd>.
 3. In the editor, choose **Arrow** and drag toward the detail you want to highlight. Choose **Text**, click the image, and type a caption.
 4. Choose **Copy** and paste the result with <kbd>Ctrl</kbd> + <kbd>V</kbd>, or choose **Save PNG…** to keep a file.
@@ -61,3 +67,14 @@ cargo fmt --all -- --check
 cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
 ```
+
+### Package the Windows installer
+
+With the WiX 6 CLI (`wix`) on your PATH, add the matching UI extension once and run the packaging script from PowerShell. The example uses WiX 6.0.2.
+
+```powershell
+wix extension add -g WixToolset.UI.wixext/6.0.2
+.\packaging\windows\build.ps1
+```
+
+The script builds the Windows x64 release and writes `simple-screen-<version>-x64.msi` under Cargo’s target directory in `installer\`.

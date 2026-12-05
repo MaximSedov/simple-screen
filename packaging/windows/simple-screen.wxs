@@ -1,0 +1,46 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Simple Screen" Manufacturer="MaximSedov" Version="$(var.AppVersion)"
+           UpgradeCode="D648491B-1BA3-4DFB-B903-D1E07112EED0" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Simple Screen is already installed."
+                  AllowSameVersionUpgrades="yes" />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="AppIcon" SourceFile="$(var.AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserPrograms" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Simple Screen">
+          <Component Id="Application" Guid="A0237831-C2E2-44C7-B8DC-1AF4DB071096">
+            <File Id="AppExe" Source="$(var.AppExe)" />
+            <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Simple Screen"
+                      Target="[#AppExe]" WorkingDirectory="INSTALLFOLDER" />
+            <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\MaximSedov\Simple Screen"
+                           Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+          <Component Id="StartupEntry" Guid="ECE05340-7493-48F8-93AE-48FA5414771C">
+            <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                           Name="Simple Screen" Type="string" Value="&quot;[#AppExe]&quot;" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="Simple Screen" Level="1" AllowAbsent="no" Display="expand">
+      <ComponentRef Id="Application" />
+      <Feature Id="Autostart" Title="Start when I sign in" Level="1"
+               Description="Start Simple Screen in the system tray when you sign in to Windows.">
+        <ComponentRef Id="StartupEntry" />
+      </Feature>
+    </Feature>
+
+    <ui:WixUI Id="WixUI_FeatureTree" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="CustomizeDlg"
+               Condition="NOT Installed" Order="10" />
+      <Publish Dialog="CustomizeDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg"
+               Condition="NOT Installed" Order="10" />
+    </UI>
+  </Package>
+</Wix>

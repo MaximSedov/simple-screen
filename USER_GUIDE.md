@@ -1,8 +1,15 @@
 # Simple Screen user guide
 
+## Install Simple Screen or run the standalone EXE
+
+- **Windows installer (.msi).** If Simple Screen is already running, right-click its tray icon and choose **Quit**. Open the MSI and follow the setup wizard. **Start when I sign in** is selected by default. To opt out, click the icon next to that feature and choose **Entire feature will be unavailable**. After setup, open **Simple Screen** from Start to use it immediately. With startup enabled, it will appear in the tray automatically the next time you sign in.
+- **Standalone EXE.** Run `simple-screen.exe` directly. Both editions use the same shortcuts and preferences, stored in `%LOCALAPPDATA%\SimpleScreen`.
+
+To turn automatic startup on or off later, open **Windows Settings → Apps → Startup** and switch **Simple Screen** on or off. If you omitted the startup feature during installation, open the MSI again and choose **Change** to add it. To remove the installed app, quit it from the tray and use **Windows Settings → Apps → Installed apps → Simple Screen → Uninstall**.
+
 ## Open the app
 
-Run `simple-screen.exe`. Look for the purple icon with a white screen and pointer next to the Windows clock. If you cannot see it, click the **up arrow** to show hidden icons. The app is ready to take screenshots while it sits in the tray.
+Look for the purple icon with a white screen and pointer next to the Windows clock. If you cannot see it, click the **up arrow** to show hidden icons. The app is ready to take screenshots while it sits in the tray.
 
 **To switch to English on first launch**, click the tray icon. In the main window, open the second drop-down below the keyboard shortcuts and choose **English**. For a darker interface, choose **Dark** under **Theme**. Both settings take effect immediately and are remembered next time. You can also tab to a settings list, press the down arrow to open it, use the arrow keys to highlight an option, and press **Enter** to choose it or **Esc** to cancel.
 
