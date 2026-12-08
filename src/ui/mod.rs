@@ -3,7 +3,6 @@ mod dialog;
 mod editor;
 mod home;
 mod icons;
-mod region;
 mod updates;
 
 use crate::{
@@ -30,6 +29,7 @@ pub fn launch() {
         .with_window_icon(icon.clone())
         .with_taskbar_icon(icon)
         .with_visible(false)
+        .with_focusable(false)
         .with_inner_size(LogicalSize::new(HOME_WIDTH, HOME_HEIGHT))
         .with_min_inner_size(LogicalSize::new(520.0, 420.0));
     let mut config = Config::new()
@@ -78,9 +78,7 @@ fn Root() -> Element {
     };
     let source = app.clone();
     dioxus::desktop::use_asset_handler("screenshot", move |req, responder| {
-        let data = if req.uri().path() == "/screenshot/region" {
-            source.pending.borrow().as_ref().map(|b| b.bmp())
-        } else if req.uri().path() == "/screenshot/editor" {
+        let data = if req.uri().path() == "/screenshot/editor" {
             source.editor.preview_bytes().ok()
         } else {
             None
@@ -93,7 +91,6 @@ fn Root() -> Element {
             .unwrap();
         responder.respond(response);
     });
-    let selecting = app.pending.borrow().is_some();
     let editing = app.editor.doc.borrow().is_some();
     let prefs = current();
     rsx! {
@@ -105,9 +102,7 @@ fn Root() -> Element {
             class: "app-shell",
             lang: prefs.lang(),
             "data-theme": prefs.theme_id(),
-            if selecting {
-                {region::render(&app)}
-            } else if editing {
+            if editing {
                 {editor::render(&app)}
             } else {
                 {home::render(&app)}

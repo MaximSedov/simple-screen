@@ -1,5 +1,6 @@
 pub mod export;
 pub mod hotkeys;
+pub mod selection;
 pub mod tray;
 pub mod window;
 

@@ -1,7 +1,9 @@
 ﻿# Interactive Windows smoke test. Start Simple Screen in the tray before running.
-# Use -Area to exercise rectangular capture. The fixture never saves a screenshot.
-param([switch]$Area, [switch]$FromHome)
+# Use -Area to exercise rectangular capture or -CancelTrayDrag to cancel it mid-drag.
+# The fixture never saves a screenshot.
+param([switch]$Area, [switch]$FromHome, [switch]$CancelTrayDrag)
 $ErrorActionPreference='Stop'
+if($CancelTrayDrag){$Area=$true; $FromHome=$false}
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 Add-Type -TypeDefinition @'
 using System;
@@ -14,9 +16,18 @@ public static IntPtr Find(string n){return FindWindow(null,n);}
 [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h,int id,out int value,int size);
 public static bool Presented(IntPtr h){int cloaked; return IsWindowVisible(h) && DwmGetWindowAttribute(h,14,out cloaked,4)==0 && cloaked==0;}
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+[DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h,int index);
+[DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h,uint command);
+public static bool TaskbarWindow(IntPtr h){
+  const int toolWindow=0x80, appWindow=0x40000;
+  int style=GetWindowLong(h,-20); // GWL_EXSTYLE
+  return (style&appWindow)!=0 || ((style&toolWindow)==0 && GetWindow(h,4)==IntPtr.Zero); // GW_OWNER
+}
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,uint m,IntPtr w,IntPtr l);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+public static uint ProcessId(IntPtr h){uint pid; GetWindowThreadProcessId(h,out pid); return pid;}
 [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
 [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h,IntPtr d);
 [DllImport("gdi32.dll")] public static extern int GetPixel(IntPtr d,int x,int y);
@@ -49,9 +60,13 @@ $form.BackColor=[Drawing.Color]::FromArgb(190,50,207)
 $form.ShowInTaskbar=$false
 $form.TopMost=$true
 $editor=0
+$dragging=$false
 $hostWindow=[Probe]::Find('Simple Screen · Tray Host')
 if($hostWindow -eq 0){throw 'Tray not running'}
-if (@(Get-Process simple-screen).Count -ne 1){throw 'Run with Simple Screen idle in the tray'}
+foreach($title in @('Simple Screen','Simple Screen · Редактор','Simple Screen · Editor','Simple Screen · Выбор области','Simple Screen · Select area')){
+ $window=[Probe]::Find($title)
+ if($window -ne 0 -and [Probe]::IsWindowVisible($window)){throw 'Run with Simple Screen idle in the tray'}
+}
 try{
  # Two bands distinguish the captured frame from a blank or stale surface.
  $panel=[Windows.Forms.Panel]::new()
@@ -101,6 +116,12 @@ try{
      if($pixel -ne 0xcf32be){throw ('Unexpected transition pixel {0:X6}' -f $pixel)}
      $sel=[Probe]::Find('Simple Screen · Выбор области')
      if($sel -eq 0){$sel=[Probe]::Find('Simple Screen · Select area')}
+     if($sel -ne 0 -and [Probe]::IsWindowVisible($sel) -and [Probe]::TaskbarWindow($sel)){
+       throw 'The selection window can appear on the taskbar'
+     }
+     if($sel -ne 0 -and !$FromHome -and [Probe]::ProcessId($sel) -ne [Probe]::ProcessId($hostWindow)){
+       throw 'Tray selection launched the editor process before selecting an area'
+     }
      if($sel -ne 0 -and [Probe]::Presented($sel) -and !$presentedAt){$presentedAt=[datetime]::UtcNow}
      if($presentedAt -and ([datetime]::UtcNow-$presentedAt).TotalMilliseconds -gt 100){break}
      Start-Sleep -Milliseconds 5
@@ -112,12 +133,31 @@ try{
    Start-Sleep -Milliseconds 650
    [void][Probe]::SetCursorPos($form.Left+$middle-300,$form.Top+100)
    [Probe]::Mouse(2)
+   $dragging=$true
    Start-Sleep -Milliseconds 100
    [void][Probe]::SetCursorPos($form.Left+$middle+300,$form.Top+500)
    Start-Sleep -Milliseconds 100
+   if($CancelTrayDrag){
+     $trayPid=[Probe]::ProcessId($hostWindow)
+     $deadline=[datetime]::UtcNow.AddSeconds(3)
+     do{
+       $worker=Get-CimInstance Win32_Process -Filter "ParentProcessId = $trayPid"
+       if(!$worker){Start-Sleep -Milliseconds 20}
+     }while(!$worker -and [datetime]::UtcNow -lt $deadline)
+     if(!$worker){throw 'Editor did not start preparing during the drag'}
+     [Probe]::Msg($sel,0x100,0x1b,0) # WM_KEYDOWN, VK_ESCAPE
+     $deadline=[datetime]::UtcNow.AddSeconds(5)
+     do{
+       if(![Probe]::IsWindowVisible($sel) -and !(Get-CimInstance Win32_Process -Filter "ParentProcessId = $trayPid")){return}
+       Start-Sleep -Milliseconds 25
+     }while([datetime]::UtcNow -lt $deadline)
+     throw 'Cancelling the selection left the editor running'
+   }
    [Probe]::Mouse(4)
+   $dragging=$false
  }
  $editor=Wait-Window @('Simple Screen · Редактор','Simple Screen · Editor')
+ if(![Probe]::TaskbarWindow($editor)){throw 'The editor is missing its taskbar window style'}
  $form.Hide();[void][Probe]::SetForegroundWindow($editor)
  # Sample the editor itself even when Windows keeps the test console in front.
  [void][Probe]::SetWindowPos($editor,[intptr](-1),0,0,0,0,0x43)
@@ -150,6 +190,7 @@ try{
  } while([datetime]::UtcNow -lt $deadline)
  throw ('Visible canvas pixels {0:X6}, {1:X6}. Expected CF32BE, 6BAA14.' -f $left,$right)
 }finally{
+ if($dragging){[Probe]::Mouse(4)}
  $form.Dispose()
  if($editor -ne 0){[Probe]::Msg($editor,16,0,0)}
 }

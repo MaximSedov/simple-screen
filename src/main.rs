@@ -33,7 +33,7 @@ fn main() {
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(tray::OPEN);
         if unsafe { winapi::um::winuser::IsWindow(host) } != 0 {
-            app::prepare_window(host, action);
+            app::prepare_window(host, action, args.next().as_deref() == Some("--cropped"));
             ui::launch();
         }
     } else if let Err(e) = tray::run() {

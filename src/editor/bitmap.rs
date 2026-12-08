@@ -1,7 +1,7 @@
 use crate::geometry::{Area, Point};
 use crate::{platform::wide, AppResult};
 use std::{
-    io::{self, Write},
+    io::{self, Read, Write},
     mem::{size_of, zeroed},
     ptr::{null_mut, NonNull},
     slice,
@@ -119,6 +119,27 @@ impl Bitmap {
             GdiFlush();
             slice::from_raw_parts(self.bits.as_ptr(), self.w as usize * self.h as usize * 4)
         }
+    }
+    pub fn capture_packet(&self) -> Vec<u8> {
+        let pixels = self.bytes();
+        let mut packet = Vec::with_capacity(8 + pixels.len());
+        packet.extend_from_slice(&self.w.to_le_bytes());
+        packet.extend_from_slice(&self.h.to_le_bytes());
+        packet.extend_from_slice(pixels);
+        packet
+    }
+    pub fn read_capture(mut input: impl Read) -> AppResult<Self> {
+        let mut dimensions = [0; 8];
+        input
+            .read_exact(&mut dimensions)
+            .map_err(|e| e.to_string())?;
+        let w = i32::from_le_bytes(dimensions[..4].try_into().unwrap());
+        let h = i32::from_le_bytes(dimensions[4..].try_into().unwrap());
+        let mut image = Self::new(w, h)?;
+        input
+            .read_exact(image.bytes_mut())
+            .map_err(|e| e.to_string())?;
+        Ok(image)
     }
     pub(crate) fn bytes_mut(&mut self) -> &mut [u8] {
         unsafe {

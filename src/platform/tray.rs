@@ -1,6 +1,8 @@
 use crate::{
+    editor::bitmap::Bitmap,
     platform::{
         hotkeys::{self, Hotkeys},
+        selection::{self, Selection},
         wide,
         window::{hwnd, warn},
     },
@@ -9,8 +11,9 @@ use crate::{
 use native_windows_gui as nwg;
 use std::{
     cell::{Cell, RefCell},
+    io::Write,
     mem::{size_of, zeroed},
-    process::Command,
+    process::{ChildStdin, Command, Stdio},
     ptr::{null, null_mut},
     rc::Rc,
 };
@@ -45,6 +48,9 @@ struct Tray {
     child_pid: Cell<u32>,
     child_window: Cell<HWND>,
     pending: Cell<Option<usize>>,
+    selection: RefCell<Option<Selection>>,
+    crop_input: RefCell<Option<ChildStdin>>,
+    cancelling_crop: Cell<bool>,
     quitting: Cell<bool>,
 }
 
@@ -131,6 +137,18 @@ impl Tray {
         if !(OPEN..=EXIT).contains(&action) || self.quitting.get() {
             return;
         }
+        if self.selection.borrow().is_some() {
+            if action == EXIT {
+                self.selection.take();
+                self.cancel_crop();
+                if self.child_pid.get() == 0 {
+                    nwg::stop_thread_dispatch();
+                } else {
+                    self.quitting.set(true);
+                }
+            }
+            return;
+        }
         let pid = self.child_pid.get();
         if pid != 0 {
             let window = self.child_window.get();
@@ -146,27 +164,89 @@ impl Tray {
             }
         } else if action == EXIT {
             nwg::stop_thread_dispatch();
-        } else if let Err(e) = self.launch(action) {
-            warn(self.handle(), &e);
+        } else {
+            let result = if action == REGION {
+                self.select_region()
+            } else {
+                self.launch(action, false)
+            };
+            if let Err(e) = result {
+                warn(self.handle(), &e);
+            }
         }
     }
 
-    fn launch(&self, action: usize) -> AppResult<()> {
+    fn select_region(&self) -> AppResult<()> {
+        crate::preferences::reload();
+        let (image, area) = Bitmap::capture()?;
+        let selection = Selection::start(image, area, self.handle())?;
+        self.selection.replace(Some(selection));
+        Ok(())
+    }
+
+    fn finish_selection(&self, handle: HWND) -> AppResult<()> {
+        if self
+            .selection
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| s.handle() == handle)
+        {
+            match self.selection.take().unwrap().crop() {
+                Ok(Some(image)) => self.send_crop(image)?,
+                result => {
+                    self.cancel_crop();
+                    result?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn cancel_crop(&self) {
+        if self.crop_input.take().is_some() {
+            self.cancelling_crop.set(true);
+        }
+    }
+
+    fn send_crop(&self, image: Bitmap) -> AppResult<()> {
+        if self.child_pid.get() == 0 {
+            self.launch(FULL, true)?;
+        }
+        let mut input = self
+            .crop_input
+            .take()
+            .ok_or("Не удалось открыть интерфейс.")?;
+        unsafe {
+            AllowSetForegroundWindow(self.child_pid.get());
+        }
+        let packet = image.capture_packet();
+        std::thread::spawn(move || {
+            let _ = input.write_all(&packet);
+        });
+        Ok(())
+    }
+
+    fn launch(&self, action: usize, cropped: bool) -> AppResult<()> {
         let host = self.handle() as usize;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut child = Command::new(exe)
+        let mut command = Command::new(exe);
+        command
             .arg("--window")
             .arg(host.to_string())
-            .arg(action.to_string())
-            .spawn()
-            .map_err(|e| {
-                format!(
-                    "{} {e}",
-                    crate::preferences::tr("Не удалось открыть интерфейс.")
-                )
-            })?;
+            .arg(action.to_string());
+        // Pass a selected region to the editor without saving the screenshot to disk.
+        if cropped {
+            command.arg("--cropped").stdin(Stdio::piped());
+        }
+        let mut child = command.spawn().map_err(|e| {
+            format!(
+                "{} {e}",
+                crate::preferences::tr("Не удалось открыть интерфейс.")
+            )
+        })?;
         let pid = child.id();
         self.child_pid.set(pid);
+        self.crop_input.replace(child.stdin.take());
         unsafe {
             AllowSetForegroundWindow(pid);
         }
@@ -189,13 +269,28 @@ impl Tray {
             WM_HOTKEY => {
                 let mode = self.hotkeys.borrow().mode(w as i32);
                 if let Some(mode) = mode {
-                    // Repeated shortcuts during a cold launch belong to the same capture.
-                    if self.child_pid.get() == 0 {
+                    if self.child_pid.get() == 0 || self.cancelling_crop.get() {
                         self.command([FULL, REGION][mode]);
                     }
                 }
             }
             ACTION => self.command(w),
+            selection::DRAG_STARTED if self.child_pid.get() == 0 => {
+                if self
+                    .selection
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|s| s.handle() == w as HWND)
+                {
+                    // Start WebView2 while the user is drawing the rectangle.
+                    let _ = self.launch(FULL, true);
+                }
+            }
+            selection::COMPLETE => {
+                if let Err(e) = self.finish_selection(w as HWND) {
+                    warn(self.handle(), &e);
+                }
+            }
             READY => {
                 let mut pid = 0;
                 let window = w as HWND;
@@ -209,7 +304,7 @@ impl Tray {
                 // The editor now handles shortcuts, including recording an already active chord.
                 *self.hotkeys.borrow_mut() = Hotkeys::new(self.handle());
                 unsafe {
-                    PostMessageW(window, ACTION, l as usize, 1);
+                    PostMessageW(window, ACTION, l as usize, 0);
                 }
                 if let Some(next) = self.pending.take() {
                     unsafe {
@@ -222,13 +317,15 @@ impl Tray {
             WORKER_ENDED if w == self.child_pid.get() as usize => {
                 self.child_pid.set(0);
                 self.child_window.set(null_mut());
+                self.crop_input.take();
+                self.cancelling_crop.set(false);
                 if self.quitting.get() {
                     nwg::stop_thread_dispatch();
                 } else {
                     if let Err(e) = self.register_keys() {
                         warn(self.handle(), &e);
                     }
-                    if l != 0 {
+                    if l != 0 && self.selection.borrow().is_none() {
                         warn(self.handle(), "Окно Simple Screen завершилось с ошибкой. Его можно открыть снова из трея.");
                     }
                     if let Some(action) = self.pending.take() {
@@ -315,6 +412,9 @@ fn run_host() -> AppResult<()> {
         child_pid: Cell::new(0),
         child_window: Cell::new(null_mut()),
         pending: Cell::new(None),
+        selection: RefCell::default(),
+        crop_input: RefCell::default(),
+        cancelling_crop: Cell::new(false),
         quitting: Cell::new(false),
     });
     let weak = Rc::downgrade(&tray);

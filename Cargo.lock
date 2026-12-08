@@ -4092,11 +4092,12 @@ checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
 
 [[package]]
 name = "simple-screen"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "dioxus",
  "dioxus-primitives",
  "embed-resource",
+ "futures-channel",
  "native-windows-gui",
  "png 0.17.16",
  "semver",

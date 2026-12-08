@@ -1,44 +1,62 @@
 use crate::preferences::{current, tr, Preferences, Theme};
 use crate::{
     editor::{bitmap::Bitmap, Editor},
-    geometry::{Area, Point},
     platform::{
         export,
         hotkeys::{self, Hotkeys, Shortcut},
+        selection::{self, Selection},
         tray, wide,
         window::*,
     },
     AppResult,
 };
+use futures_channel::oneshot;
 use native_windows_gui as nwg;
 use std::{
     cell::{Cell, RefCell},
-    mem::{size_of, zeroed},
+    io::Read,
+    mem::size_of,
     ptr::null_mut,
     rc::Rc,
     sync::Arc,
 };
 use winapi::{
-    shared::windef::{HWND, RECT},
+    shared::windef::HWND,
     um::{dwmapi::*, winuser::*},
 };
 
 struct Startup {
     host: HWND,
     action: usize,
-    frozen: Option<AppResult<(Bitmap, Area)>>,
+    frame: Option<oneshot::Receiver<AppResult<Option<Vec<u8>>>>>,
 }
 thread_local! {
     static STARTUP: RefCell<Option<Startup>> = const { RefCell::new(None) };
 }
-pub fn prepare_window(host: HWND, action: usize) {
-    // Freeze the desktop before starting WebView2, even on a cold launch.
-    let frozen = matches!(action, tray::FULL | tray::REGION).then(Bitmap::capture);
+pub fn prepare_window(host: HWND, action: usize, cropped: bool) {
+    let frame = (action == tray::FULL).then(|| {
+        let (sender, receiver) = oneshot::channel();
+        // While WebView2 starts, freeze the desktop or wait for the crop from the tray.
+        std::thread::spawn(move || {
+            let frame = if cropped {
+                let mut packet = Vec::new();
+                std::io::stdin()
+                    .lock()
+                    .read_to_end(&mut packet)
+                    .map(|_| (!packet.is_empty()).then_some(packet))
+                    .map_err(|e| e.to_string())
+            } else {
+                Bitmap::capture().map(|(image, _)| Some(image.capture_packet()))
+            };
+            let _ = sender.send(frame);
+        });
+        receiver
+    });
     STARTUP.with(|slot| {
         *slot.borrow_mut() = Some(Startup {
             host,
             action,
-            frozen,
+            frame,
         })
     });
 }
@@ -57,28 +75,19 @@ pub enum Prompt {
     Error(String),
 }
 
-struct RegionWindow {
-    style: isize,
-    rect: RECT,
-    topmost: bool,
-}
-
 pub struct App {
     host: HWND,
-    frozen: RefCell<Option<AppResult<(Bitmap, Area)>>>,
-    return_to_tray: Cell<bool>,
+    frozen: RefCell<Option<AppResult<Bitmap>>>,
     parent: HWND,
-    region_window: Cell<Option<RegionWindow>>,
-    pub region_id: Cell<u64>,
+    selection: RefCell<Option<Selection>>,
     pub prompt: RefCell<Option<Prompt>>,
     pub editor: Editor,
     hotkeys: RefCell<Hotkeys>,
     pub shortcuts: RefCell<[String; 2]>,
     pub recording: Cell<Option<usize>>,
     pub notice: RefCell<String>,
-    pub pending: RefCell<Option<Bitmap>>,
-    pub selection: Cell<Option<(Point, Point)>>,
     busy: Cell<bool>,
+    was_visible: Cell<bool>,
     was_minimized: Cell<bool>,
     handlers: RefCell<Vec<nwg::RawEventHandler>>,
     refresh: Arc<dyn Fn() + Send + Sync>,
@@ -101,25 +110,22 @@ impl App {
             .cloned()
             .unwrap_or_else(|_| hotkeys::DEFAULTS.map(str::to_owned));
         let startup = STARTUP.with(|s| s.borrow_mut().take());
-        let (host, action, frozen) = startup.map_or((null_mut(), tray::OPEN, None), |s| {
-            (s.host, s.action, s.frozen)
+        let (host, action, frame) = startup.map_or((null_mut(), tray::OPEN, None), |s| {
+            (s.host, s.action, s.frame)
         });
         let app = Rc::new(Self {
             host,
-            frozen: RefCell::new(frozen),
-            return_to_tray: Cell::new(false),
+            frozen: RefCell::default(),
             parent,
-            region_window: Cell::default(),
-            region_id: Cell::default(),
+            selection: RefCell::default(),
             prompt: RefCell::default(),
             editor,
             hotkeys: RefCell::new(Hotkeys::new(parent)),
             shortcuts: RefCell::new(names),
             recording: Cell::default(),
             notice: RefCell::default(),
-            pending: RefCell::default(),
-            selection: Cell::default(),
             busy: Cell::default(),
+            was_visible: Cell::default(),
             was_minimized: Cell::default(),
             handlers: RefCell::default(),
             refresh,
@@ -133,24 +139,51 @@ impl App {
             .map_err(|e| e.to_string())?;
             app.handlers.borrow_mut().push(handler);
         }
-        if !host.is_null()
-            && unsafe { SendMessageW(host, tray::READY, parent as _, action as _) } == 0
-        {
-            return Err("Не удалось связаться со значком Simple Screen в трее.".into());
-        }
         app.apply_appearance();
-        *app.notice.borrow_mut() = match app
+        if let Some(frame) = frame {
+            let app = Rc::clone(&app);
+            dioxus::prelude::spawn(async move {
+                let bitmap = match frame.await {
+                    Ok(Ok(Some(packet))) => Bitmap::read_capture(packet.as_slice()),
+                    Ok(Ok(None)) => {
+                        // The selection was cancelled before a screenshot was sent.
+                        unsafe { PostMessageW(app.parent, WM_CLOSE, 0, 0) };
+                        return;
+                    }
+                    Ok(Err(e)) => Err(e),
+                    Err(_) => Err("Рабочий стол недоступен".into()),
+                };
+                app.frozen.replace(Some(bitmap));
+                if let Err(e) = app.connect(action, loaded) {
+                    app.report(e);
+                }
+            });
+        } else {
+            app.connect(action, loaded)?;
+        }
+        Ok(app)
+    }
+
+    fn connect(&self, action: usize, loaded: AppResult<[String; 2]>) -> AppResult<()> {
+        if !self.host.is_null() {
+            // The hidden editor must not interrupt a drag while WebView2 starts.
+            dioxus::desktop::window().set_focusable(true);
+            if unsafe { SendMessageW(self.host, tray::READY, self.parent as _, action as _) } == 0 {
+                return Err("Не удалось связаться со значком Simple Screen в трее.".into());
+            }
+        }
+        *self.notice.borrow_mut() = match self
             .hotkeys
             .borrow_mut()
-            .apply(&app.shortcuts.borrow(), false)
+            .apply(&self.shortcuts.borrow(), false)
         {
             Ok(()) => "Сочетания работают и в трее.".into(),
             Err(e) => e,
         };
         if let Err(e) = loaded {
-            *app.notice.borrow_mut() = e;
+            *self.notice.borrow_mut() = e;
         }
-        Ok(app)
+        Ok(())
     }
     fn apply_appearance(&self) {
         let dark: i32 = (current().theme == Theme::Dark).into();
@@ -241,18 +274,6 @@ impl App {
             }
         }
     }
-    pub fn region_point(&self, x: f64, y: f64) -> Point {
-        let scale = dpi(self.parent) as f64 / 96.0;
-        let p = Point::new((x * scale).round() as i32, (y * scale).round() as i32);
-        self.pending
-            .borrow()
-            .as_ref()
-            .map(|b| Area::new(0, 0, b.w, b.h).clamp_edge(p))
-            .unwrap_or(p)
-    }
-    pub fn scale(&self) -> f64 {
-        dpi(self.parent) as f64 / 96.0
-    }
     pub fn accept_key(&self, shortcut: Shortcut) {
         if let Some(i) = self.recording.get() {
             self.stop_recording();
@@ -340,112 +361,40 @@ impl App {
         }
     }
     pub fn capture(&self, mode: usize) -> AppResult<()> {
-        if self.pending.borrow().is_some() || !self.may_discard(NextAction::Capture(mode)) {
+        if self.selection.borrow().is_some() || !self.may_discard(NextAction::Capture(mode)) {
             return Ok(());
         }
         self.begin_capture(mode)
     }
     fn begin_capture(&self, mode: usize) -> AppResult<()> {
         self.stop_recording();
-        self.was_minimized
-            .set(unsafe { IsIconic(self.parent) != 0 });
-        unsafe {
-            ShowWindow(self.parent, SW_HIDE);
-            DwmFlush();
-        }
-        let capture = self
-            .frozen
-            .borrow_mut()
-            .take()
-            .unwrap_or_else(Bitmap::capture);
-        let (image, area) = match capture {
-            Ok(r) => r,
-            Err(e) => {
-                self.show(self.parent);
-                return Err(e);
+        let visible = unsafe { IsWindowVisible(self.parent) != 0 };
+        let minimized = unsafe { IsIconic(self.parent) != 0 };
+        self.was_visible.set(visible);
+        self.was_minimized.set(minimized);
+        if visible {
+            unsafe {
+                ShowWindow(self.parent, SW_HIDE);
+                if !minimized {
+                    DwmFlush();
+                }
             }
-        };
+        }
         if mode == 0 {
+            let image = self
+                .frozen
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| Bitmap::capture().map(|(image, _)| image))?;
             self.open_editor(image);
         } else {
-            // Prepare the fullscreen WebView behind the compositor before exposing any of its pixels.
-            if let Err(e) = self.cloak_region(true) {
-                self.show(self.parent);
-                return Err(e);
-            }
-            self.region_id.set(self.region_id.get().wrapping_add(1));
-            *self.pending.borrow_mut() = Some(image);
-            self.selection.set(None);
-            unsafe {
-                let mut rect = zeroed();
-                GetWindowRect(self.parent, &mut rect);
-                let style = GetWindowLongPtrW(self.parent, GWL_STYLE);
-                let topmost =
-                    GetWindowLongPtrW(self.parent, GWL_EXSTYLE) & WS_EX_TOPMOST as isize != 0;
-                self.region_window.set(Some(RegionWindow {
-                    style,
-                    rect,
-                    topmost,
-                }));
-                if IsIconic(self.parent) != 0 {
-                    ShowWindow(self.parent, SW_RESTORE);
-                }
-                SetWindowLongPtrW(
-                    self.parent,
-                    GWL_STYLE,
-                    (style & !(WS_OVERLAPPEDWINDOW as isize)) | WS_POPUP as isize,
-                );
-                SetWindowTextW(
-                    self.parent,
-                    wide(tr("Simple Screen · Выбор области")).as_ptr(),
-                );
-                SetWindowPos(
-                    self.parent,
-                    HWND_TOPMOST,
-                    area.x,
-                    area.y,
-                    area.w,
-                    area.h,
-                    SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE,
-                );
-            }
-            self.update();
+            let (image, area) = Bitmap::capture()?;
+            let selection = Selection::start(image, area, self.parent)?;
+            self.selection.replace(Some(selection));
         }
         Ok(())
-    }
-    fn cloak_region(&self, cloak: bool) -> AppResult<()> {
-        let value = i32::from(cloak);
-        let hr = unsafe {
-            DwmSetWindowAttribute(
-                self.parent,
-                DWMWA_CLOAK,
-                (&value as *const i32).cast(),
-                size_of::<i32>() as _,
-            )
-        };
-        if hr < 0 {
-            return Err(std::io::Error::from_raw_os_error(hr).to_string());
-        }
-        Ok(())
-    }
-    pub fn region_ready(&self, id: u64, ready: bool) {
-        if self.region_id.get() != id || self.pending.borrow().is_none() {
-            return;
-        }
-        if ready && self.cloak_region(false).is_ok() {
-            unsafe {
-                SetForegroundWindow(self.parent);
-            }
-        } else {
-            self.return_to_tray.set(false);
-            self.guard(|| {
-                self.finish_selection(None)?;
-                Err("Не удалось показать область захвата.".into())
-            });
-        }
     }
     fn open_editor(&self, image: Bitmap) {
-        self.return_to_tray.set(false);
         let first = self.editor.doc.borrow().is_none();
         self.editor.install(image);
         if first {
@@ -500,53 +449,14 @@ impl App {
             }
         }
     }
-    pub fn finish_selection(&self, crop: Option<Area>) -> AppResult<()> {
-        let Some(full) = self.pending.borrow_mut().take() else {
-            return Ok(());
-        };
-        self.selection.set(None);
-        if let Some(window) = self.region_window.take() {
-            unsafe {
-                ShowWindow(self.parent, SW_HIDE);
-                let _ = self.cloak_region(false);
-                SetWindowLongPtrW(self.parent, GWL_STYLE, window.style);
-                let rect = window.rect;
-                SetWindowPos(
-                    self.parent,
-                    if window.topmost {
-                        HWND_TOPMOST
-                    } else {
-                        HWND_NOTOPMOST
-                    },
-                    rect.left,
-                    rect.top,
-                    rect.right - rect.left,
-                    rect.bottom - rect.top,
-                    SWP_FRAMECHANGED | SWP_NOACTIVATE,
-                );
-                let title = if self.editor.doc.borrow().is_some() {
-                    tr("Simple Screen · Редактор")
-                } else {
-                    "Simple Screen"
-                };
-                SetWindowTextW(self.parent, wide(title).as_ptr());
-            }
-        }
-        let result = crop.map(|r| full.crop(r)).transpose();
-        drop(full);
-        match result {
-            Ok(Some(image)) => self.open_editor(image),
-            Ok(None) if self.return_to_tray.replace(false) => unsafe {
-                PostMessageW(self.parent, WM_CLOSE, 0, 0);
-            },
-            Ok(None) if self.was_minimized.get() => unsafe {
+    fn finish_selection(&self, selection: Selection) -> AppResult<()> {
+        match selection.crop()? {
+            Some(image) => self.open_editor(image),
+            None if !self.was_visible.get() => (),
+            None if self.was_minimized.get() => unsafe {
                 ShowWindow(self.parent, SW_SHOWMINNOACTIVE);
             },
-            Ok(None) => self.show(self.parent),
-            Err(e) => {
-                self.show(self.parent);
-                return Err(e);
-            }
+            None => self.show(self.parent),
         }
         Ok(())
     }
@@ -555,22 +465,14 @@ impl App {
             match msg {
                 tray::ACTION => {
                     match w {
-                        tray::OPEN => {
+                        tray::OPEN if self.selection.borrow().is_none() => {
                             self.show(self.parent);
                         }
                         tray::FULL | tray::REGION => {
-                            if l == 1 && w == tray::REGION {
-                                self.return_to_tray.set(true);
-                            }
                             self.guard(|| self.capture(w - tray::FULL));
                         }
-                        tray::EXIT if self.pending.borrow().is_some() => {
-                            self.guard(|| self.finish_selection(None));
-                            unsafe {
-                                PostMessageW(self.parent, tray::ACTION, tray::EXIT, 0);
-                            }
-                        }
                         tray::EXIT if !self.busy.get() && self.may_discard(NextAction::Exit) => unsafe {
+                            self.selection.take();
                             self.editor.dirty.set(false);
                             PostMessageW(
                                 self.host,
@@ -581,6 +483,19 @@ impl App {
                             PostMessageW(self.parent, WM_CLOSE, 0, 0);
                         },
                         _ => (),
+                    }
+                    return Some(0);
+                }
+                selection::COMPLETE => {
+                    if self
+                        .selection
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|s| s.handle() == w as HWND)
+                    {
+                        if let Some(selection) = self.selection.take() {
+                            self.guard(|| self.finish_selection(selection));
+                        }
                     }
                     return Some(0);
                 }
@@ -612,16 +527,7 @@ impl App {
                     }
                     return Some(0);
                 }
-                WM_CLOSE if self.pending.borrow().is_some() => {
-                    self.guard(|| self.finish_selection(None));
-                    return Some(0);
-                }
-                WM_ACTIVATE if w as u16 == WA_INACTIVE => {
-                    self.stop_recording();
-                    if !self.busy.get() && self.pending.borrow().is_some() {
-                        self.guard(|| self.finish_selection(None));
-                    }
-                }
+                WM_ACTIVATE if w as u16 == WA_INACTIVE => self.stop_recording(),
                 WM_CLOSE if self.busy.get() || !self.may_discard(NextAction::Close) => {
                     return Some(0)
                 }

@@ -30,7 +30,7 @@ new MutationObserver(records => {
     }
 }).observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ["data-frame"]});
 document.addEventListener("pointerdown", event => {
-    if (event.button === 0 && event.target.matches(".canvas-slot, .region")) {
+    if (event.button === 0 && event.target.matches(".canvas-slot")) {
         event.target.setPointerCapture(event.pointerId);
     }
 }, true);
